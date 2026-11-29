@@ -1,0 +1,74 @@
+import type { NextRequest } from "next/server";
+import { runCli } from "@/lib/reader/cli";
+import { CLAUDE_MODELS, codexModels } from "@/lib/reader/connect";
+import { buildPrompt } from "@/lib/reader/prompts";
+import { assertId, getPaper, readPageTexts } from "@/lib/reader/storage";
+import { EFFORTS, type AiRequest } from "@/lib/reader/types";
+import { assertLocal } from "@/lib/reader/local-only";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const TASKS = new Set(["explain", "translate", "translate-page", "summary", "chat", "figure"]);
+
+/** Streams the CLI's answer as plain text. Errors after the stream starts are appended as "\n\n[오류] ...". */
+export async function POST(request: NextRequest) {
+  const denied = assertLocal(request);
+  if (denied) return denied;
+
+  let body: AiRequest;
+  try {
+    body = (await request.json()) as AiRequest;
+    assertId(body.paperId);
+    if (body.provider !== "claude" && body.provider !== "codex") throw new Error("provider must be claude or codex");
+    if (!TASKS.has(body.task)) throw new Error("unknown task");
+    if (body.model && !/^[\w.:\-[\]]{1,80}$/.test(body.model)) throw new Error("invalid model name");
+    if (body.effort && !EFFORTS.includes(body.effort)) throw new Error("invalid effort");
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 400 });
+  }
+  if (!(await getPaper(body.paperId))) return Response.json({ error: "paper not found" }, { status: 404 });
+
+  const pages = await readPageTexts(body.paperId);
+  if (pages.length === 0 && body.task !== "figure") {
+    return Response.json({ error: "paper text not extracted yet" }, { status: 409 });
+  }
+
+  let imagePng: Buffer | undefined;
+  if (body.task === "figure") {
+    const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(body.image ?? "");
+    if (!m) return Response.json({ error: "figure task needs a PNG data URL" }, { status: 400 });
+    imagePng = Buffer.from(m[1], "base64");
+  }
+
+  // No model chosen = the newest one: Opus 5.5 for Claude, the top of Codex's own catalog for Codex.
+  const model =
+    body.model || (body.provider === "claude" ? CLAUDE_MODELS[0].id : (await codexModels())[0]?.id) || undefined;
+
+  const { system, prompt } = buildPrompt(body, pages);
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        for await (const chunk of runCli({
+          provider: body.provider,
+          model,
+          effort: body.effort || undefined,
+          system,
+          prompt,
+          imagePng,
+          signal: request.signal,
+        })) {
+          controller.enqueue(encoder.encode(chunk));
+        }
+      } catch (e) {
+        if (!request.signal.aborted) controller.enqueue(encoder.encode(`\n\n[오류] ${(e as Error).message}`));
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" },
+  });
+}

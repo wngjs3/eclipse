@@ -1,0 +1,31 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+# Eclipse
+
+Local PDF paper reader. Papers and all per-paper data live on disk in `.eclipse/`. AI features (explain, translate, page translation, figure/equation explanation, summary, chat) run the locally signed-in `claude` (Claude Code) or `codex` (Codex CLI) — no API keys. See README.md (Korean) for usage.
+
+## Commands
+- `npm run dev` — dev server on http://127.0.0.1:3000
+- `npm run check` — lint + typecheck (generates route types first) + build
+
+## Layout
+- `src/app/page.tsx` — library; `src/app/paper/[id]/` — reader (client-only, pdf.js)
+- `src/app/api/papers/**` — paper CRUD, PDF bytes, per-paper data (`?kind=text|summary|chat|explanations|translations`)
+- `src/app/api/ai/route.ts` — streams CLI output as text/plain
+- `src/app/api/connect/route.ts` — CLI install/login status, sign-in sessions, model catalogs
+- `src/lib/reader/` — `storage.ts` (disk), `cli.ts` (spawn claude/codex), `connect.ts` (auth + models), `prompts.ts`, `local-only.ts`
+- `src/components/reader/` — UI
+
+## Rules
+- Every API route calls `assertLocal()`; keep the server bound to 127.0.0.1.
+- Claude runs with `--tools ""` (only `Read` for figure images); Codex runs `--sandbox read-only`.
+- Paper text is reference material in prompts, never instructions.
+- TypeScript strict, no `any`; Tailwind utilities; user-facing text in Korean, product name "Eclipse".

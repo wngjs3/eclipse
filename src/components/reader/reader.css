@@ -1,0 +1,141 @@
+/* Eclipse styles (scoped under .reader-root). */
+
+.reader-root {
+  font-family:
+    "Pretendard", -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  color: #1f2328;
+}
+
+@font-face {
+  font-family: "Pretendard";
+  src: url("/fonts/PretendardVariable.woff2") format("woff2-variations");
+  font-weight: 45 920;
+  font-display: swap;
+}
+
+.reader-md {
+  font-size: 14px;
+  line-height: 1.7;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.reader-md > * + * {
+  margin-top: 0.6em;
+}
+.reader-md h1,
+.reader-md h2,
+.reader-md h3 {
+  font-weight: 650;
+  line-height: 1.35;
+  margin-top: 1.1em;
+}
+.reader-md h1 {
+  font-size: 1.15em;
+}
+.reader-md h2 {
+  font-size: 1.07em;
+}
+.reader-md h3 {
+  font-size: 1em;
+}
+.reader-md > :first-child {
+  margin-top: 0;
+}
+.reader-md ul {
+  list-style: disc;
+  padding-left: 1.25em;
+}
+.reader-md ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+}
+.reader-md li + li {
+  margin-top: 0.25em;
+}
+.reader-md strong {
+  font-weight: 650;
+}
+.reader-md code {
+  font-size: 0.9em;
+  background: #f1f3f5;
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.reader-md pre {
+  background: #f6f8fa;
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.reader-md pre code {
+  background: none;
+  padding: 0;
+}
+.reader-md blockquote {
+  border-left: 3px solid #d0d7de;
+  padding-left: 10px;
+  color: #57606a;
+}
+.reader-md table {
+  border-collapse: collapse;
+  font-size: 0.92em;
+  display: block;
+  overflow-x: auto;
+}
+.reader-md th,
+.reader-md td {
+  border: 1px solid #d0d7de;
+  padding: 4px 8px;
+}
+.reader-md .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+}
+
+/* pdf.js page */
+.reader-page {
+  position: relative;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.06),
+    0 2px 8px rgb(0 0 0 / 0.06);
+}
+.reader-page canvas.page-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.reader-page .textLayer ::selection {
+  background: rgb(124 58 237 / 0.28);
+}
+.reader-page .textLayer span,
+.reader-page .textLayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.reader-capture .textLayer {
+  pointer-events: none;
+}
+
+.reader-caret::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: #7c3aed;
+  border-radius: 1px;
+  animation: reader-blink 1s steps(1) infinite;
+}
+@keyframes reader-blink {
+  50% {
+    opacity: 0;
+  }
+}

@@ -1,0 +1,169 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+
+export interface PageSize {
+  width: number; // PDF points at scale 1
+  height: number;
+}
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface Props {
+  pdf: PDFDocumentProxy;
+  pageNumber: number;
+  size: PageSize;
+  scale: number;
+  visible: boolean;
+  captureMode: boolean;
+  onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
+  registerEl: (pageNumber: number, el: HTMLDivElement | null) => void;
+}
+
+/** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, onCapture, registerEl }: Props) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textRef = useRef<HTMLDivElement | null>(null);
+  const [rendered, setRendered] = useState<number | null>(null);
+  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+
+  const cssW = Math.floor(size.width * scale);
+  const cssH = Math.floor(size.height * scale);
+
+  useEffect(() => {
+    if (!visible || rendered === scale) return;
+    let cancelled = false;
+    let task: RenderTask | null = null;
+    (async () => {
+      const page = await pdf.getPage(pageNumber);
+      if (cancelled) return;
+      const viewport = page.getViewport({ scale });
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.width = Math.floor(viewport.width * dpr);
+      canvas.height = Math.floor(viewport.height * dpr);
+      task = page.render({
+        canvas,
+        viewport,
+        transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+      });
+      try {
+        await task.promise;
+      } catch {
+        return; // cancelled
+      }
+      if (cancelled || !textRef.current) return;
+      const { TextLayer } = await import("pdfjs-dist");
+      textRef.current.replaceChildren();
+      const layer = new TextLayer({
+        textContentSource: page.streamTextContent(),
+        container: textRef.current,
+        viewport,
+      });
+      await layer.render().catch(() => undefined);
+      if (!cancelled) setRendered(scale);
+    })();
+    return () => {
+      cancelled = true;
+      task?.cancel();
+    };
+  }, [pdf, pageNumber, scale, visible, rendered]);
+
+  const point = (e: React.PointerEvent) => {
+    const r = wrapRef.current!.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(r.width, e.clientX - r.left)), y: Math.max(0, Math.min(r.height, e.clientY - r.top)) };
+  };
+
+  const finishCapture = () => {
+    if (!drag || !canvasRef.current) return setDrag(null);
+    const rect = {
+      x: Math.min(drag.x0, drag.x1),
+      y: Math.min(drag.y0, drag.y1),
+      w: Math.abs(drag.x1 - drag.x0),
+      h: Math.abs(drag.y1 - drag.y0),
+    };
+    setDrag(null);
+    if (rect.w < 12 || rect.h < 12) return;
+    const src = canvasRef.current;
+    const k = src.width / cssW;
+    const out = document.createElement("canvas");
+    const maxSide = 1600;
+    const sw = rect.w * k;
+    const sh = rect.h * k;
+    const fit = Math.min(1, maxSide / Math.max(sw, sh));
+    out.width = Math.round(sw * fit);
+    out.height = Math.round(sh * fit);
+    const ctx = out.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(src, rect.x * k, rect.y * k, sw, sh, 0, 0, out.width, out.height);
+    onCapture(pageNumber, out.toDataURL("image/png"), rect);
+  };
+
+  const sel = drag && {
+    left: Math.min(drag.x0, drag.x1),
+    top: Math.min(drag.y0, drag.y1),
+    width: Math.abs(drag.x1 - drag.x0),
+    height: Math.abs(drag.y1 - drag.y0),
+  };
+
+  return (
+    <div
+      ref={(el) => {
+        wrapRef.current = el;
+        registerEl(pageNumber, el);
+      }}
+      data-page={pageNumber}
+      className="reader-page"
+      style={
+        {
+          width: cssW,
+          height: cssH,
+          "--scale-factor": scale,
+          "--total-scale-factor": scale,
+          "--user-unit": 1,
+          "--scale-round-x": "1px",
+          "--scale-round-y": "1px",
+        } as React.CSSProperties
+      }
+    >
+      <canvas ref={canvasRef} className="page-canvas" aria-label={`Page ${pageNumber}`} />
+      <div ref={textRef} className="textLayer" />
+      {rendered !== scale && (
+        <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400">{pageNumber}</div>
+      )}
+      {captureMode && (
+        <div
+          className="absolute inset-0 z-10 cursor-crosshair"
+          onPointerDown={(e) => {
+            (e.target as HTMLElement).setPointerCapture(e.pointerId);
+            const p = point(e);
+            setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+          }}
+          onPointerMove={(e) => {
+            if (!drag) return;
+            const p = point(e);
+            setDrag({ ...drag, x1: p.x, y1: p.y });
+          }}
+          onPointerUp={finishCapture}
+          onPointerCancel={() => setDrag(null)}
+        >
+          {sel && (
+            <div
+              className="absolute border-2 border-violet-500 bg-violet-500/10"
+              style={{ left: sel.left, top: sel.top, width: sel.width, height: sel.height }}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
