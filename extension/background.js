@@ -1,0 +1,142 @@
+// Eclipse extension service worker.
+// Sends the current PDF (or a PDF link) to the local Eclipse app and opens it in the reader.
+
+import { looksLikePaper } from "./shared.js";
+
+const DEFAULT_SERVER = "http://127.0.0.1:3000";
+
+async function settings() {
+  const s = await chrome.storage.local.get({ server: DEFAULT_SERVER, autoOpen: false });
+  return { server: String(s.server || DEFAULT_SERVER).replace(/\/+$/, ""), autoOpen: !!s.autoOpen };
+}
+
+async function serverUp(server) {
+  try {
+    const r = await fetch(`${server}/api/papers`, { cache: "no-store" });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+function fileNameFor(url, res) {
+  const cd = res?.headers.get("content-disposition") ?? "";
+  const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+  if (m) return decodeURIComponent(m[1]);
+  try {
+    const last = decodeURIComponent(new URL(url).pathname.split("/").pop() || "paper");
+    return /\.pdf$/i.test(last) ? last : `${last}.pdf`;
+  } catch {
+    return "paper.pdf";
+  }
+}
+
+/** Downloads the PDF in the browser (keeps the user's cookies for sites behind a login). */
+async function fetchPdfHere(url) {
+  if (/(^|\.)arxiv\.org\/abs\//.test(url)) return null; // let the app resolve abs → pdf
+  try {
+    const res = await fetch(url, { credentials: "include" });
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    const head = new Uint8Array(buf.slice(0, 5));
+    if (String.fromCharCode(...head) !== "%PDF-") return null;
+    return { blob: new Blob([buf], { type: "application/pdf" }), name: fileNameFor(url, res) };
+  } catch {
+    return null;
+  }
+}
+
+async function readError(res) {
+  try {
+    return (await res.json()).error ?? `HTTP ${res.status}`;
+  } catch {
+    return `HTTP ${res.status}`;
+  }
+}
+
+/**
+ * Imports `url` into Eclipse and opens it. Reuses an existing paper with the same source.
+ * Returns { ok, id?, error? }.
+ */
+export async function importToEclipse(url, { tabId, replaceTab = false } = {}) {
+  const { server } = await settings();
+  if (!(await serverUp(server))) {
+    return { ok: false, error: `Eclipse 앱이 실행 중이 아니에요. 터미널에서 eclipse 폴더로 가서 "npm run dev"를 실행해 주세요. (${server})` };
+  }
+
+  let res;
+  const pdf = await fetchPdfHere(url);
+  if (pdf) {
+    const form = new FormData();
+    form.append("file", pdf.blob, pdf.name);
+    form.append("source", url);
+    res = await fetch(`${server}/api/papers`, { method: "POST", body: form });
+  } else if (url.startsWith("file:")) {
+    return {
+      ok: false,
+      error: '내 컴퓨터의 PDF를 열려면 chrome://extensions 에서 Eclipse의 "파일 URL에 대한 액세스 허용"을 켜 주세요. 또는 Eclipse 라이브러리에 PDF를 끌어다 놓으세요.',
+    };
+  } else {
+    res = await fetch(`${server}/api/papers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+  }
+  if (!res.ok) return { ok: false, error: `가져오지 못했어요: ${await readError(res)}` };
+  const meta = await res.json();
+  const target = `${server}/paper/${meta.id}`;
+  if (replaceTab && tabId != null) await chrome.tabs.update(tabId, { url: target });
+  else await chrome.tabs.create({ url: target, index: tabId != null ? (await chrome.tabs.get(tabId)).index + 1 : undefined });
+  return { ok: true, id: meta.id };
+}
+
+function notify(message) {
+  chrome.notifications.create({ type: "basic", iconUrl: "icons/128.png", title: "Eclipse", message });
+}
+
+// ----- context menus -----
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: "eclipse-link", title: "Eclipse에서 열기", contexts: ["link"] });
+    chrome.contextMenus.create({ id: "eclipse-page", title: "이 PDF를 Eclipse에서 열기", contexts: ["page", "frame"] });
+  });
+});
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const url = info.menuItemId === "eclipse-link" ? info.linkUrl : info.frameUrl || info.pageUrl || tab?.url;
+  if (!url) return;
+  const r = await importToEclipse(url, { tabId: tab?.id });
+  if (!r.ok) notify(r.error);
+});
+
+// ----- popup messages -----
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "import") {
+    importToEclipse(msg.url, { tabId: msg.tabId, replaceTab: !!msg.replaceTab }).then(sendResponse);
+    return true;
+  }
+  if (msg?.type === "status") {
+    settings().then(async (s) => sendResponse({ ...s, up: await serverUp(s.server) }));
+    return true;
+  }
+  return false;
+});
+
+// ----- optional: open PDFs in Eclipse automatically -----
+
+const handled = new Map(); // tabId -> url, avoids loops while a tab redirects
+
+chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
+  if (change.status !== "loading" || !tab.url) return;
+  const { autoOpen, server } = await settings();
+  if (!autoOpen || tab.url.startsWith(server) || !looksLikePaper(tab.url)) return;
+  if (handled.get(tabId) === tab.url) return;
+  handled.set(tabId, tab.url);
+  const r = await importToEclipse(tab.url, { tabId, replaceTab: true });
+  if (!r.ok) notify(r.error);
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => handled.delete(tabId));

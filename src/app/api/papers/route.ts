@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { assertLocal } from "@/lib/reader/local-only";
-import { addPaper, listPapers } from "@/lib/reader/storage";
+import { addPaper, findBySource, listPapers } from "@/lib/reader/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,11 +24,17 @@ export async function POST(request: NextRequest) {
       const file = form.get("file");
       if (!(file instanceof File)) throw new Error("no file");
       if (file.size > MAX_BYTES) throw new Error("file is larger than 150 MB");
-      const meta = await addPaper(Buffer.from(await file.arrayBuffer()), file.name || "paper.pdf", null);
+      // `source` is sent by the Chrome extension: the page the PDF came from.
+      const source = typeof form.get("source") === "string" ? String(form.get("source")).slice(0, 2000) : null;
+      const existing = source ? await findBySource(source) : null;
+      if (existing) return Response.json(existing, { status: 200 });
+      const meta = await addPaper(Buffer.from(await file.arrayBuffer()), file.name || "paper.pdf", source);
       return Response.json(meta, { status: 201 });
     }
     const { url } = (await request.json()) as { url?: string };
     const pdfUrl = normalizePdfUrl(url ?? "");
+    const existing = (await findBySource(url ?? "")) ?? (await findBySource(pdfUrl));
+    if (existing) return Response.json(existing, { status: 200 });
     const res = await fetch(pdfUrl, { redirect: "follow", headers: { "user-agent": "Eclipse/1.0" } });
     if (!res.ok) throw new Error(`download failed (${res.status})`);
     const len = Number(res.headers.get("content-length") ?? 0);

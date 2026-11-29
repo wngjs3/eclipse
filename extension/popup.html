@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>Eclipse</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <img src="icons/32.png" alt="" width="20" height="20" />
+      <strong>Eclipse</strong>
+      <span id="status" class="status">확인 중…</span>
+    </header>
+
+    <section id="offline" hidden>
+      <p>Eclipse 앱이 실행 중이 아니에요.</p>
+      <p class="hint">터미널에서 eclipse 폴더로 이동해 실행하세요:</p>
+      <code>npm run dev</code>
+    </section>
+
+    <section id="page">
+      <p id="page-title" class="title"></p>
+      <p id="page-hint" class="hint"></p>
+      <button id="open" class="primary">이 PDF를 Eclipse에서 열기</button>
+      <p id="message" class="message" hidden></p>
+    </section>
+
+    <button id="library" class="secondary">라이브러리 열기</button>
+
+    <details>
+      <summary>설정</summary>
+      <label class="row">
+        <input type="checkbox" id="auto-open" />
+        <span>PDF를 열면 자동으로 Eclipse에서 열기</span>
+      </label>
+      <label class="field">
+        <span>Eclipse 주소</span>
+        <input id="server" type="url" placeholder="http://127.0.0.1:3000" />
+      </label>
+    </details>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

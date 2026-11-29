@@ -23,6 +23,7 @@ Local PDF paper reader. Papers and all per-paper data live on disk in `.eclipse/
 - `src/app/api/connect/route.ts` — CLI install/login status, sign-in sessions, model catalogs
 - `src/lib/reader/` — `storage.ts` (disk), `cli.ts` (spawn claude/codex), `connect.ts` (auth + models), `prompts.ts`, `local-only.ts`
 - `src/components/reader/` — UI
+- `extension/` — Chrome extension (MV3, plain JS). Its fixed ID (`key` in manifest.json) must match `EXTENSION_ID` in `src/lib/reader/local-only.ts`.
 
 ## Rules
 - Every API route calls `assertLocal()`; keep the server bound to 127.0.0.1.

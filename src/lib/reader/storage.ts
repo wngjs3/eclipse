@@ -64,6 +64,11 @@ export async function getPaper(id: string): Promise<PaperMeta | null> {
   return (await readJson<PaperMeta[]>(libraryFile(), [])).find((p) => p.id === id) ?? null;
 }
 
+export async function findBySource(source: string): Promise<PaperMeta | null> {
+  const papers = await readJson<PaperMeta[]>(libraryFile(), []);
+  return papers.find((p) => p.source === source) ?? null;
+}
+
 export async function addPaper(pdf: Buffer, fileName: string, source: string | null): Promise<PaperMeta> {
   if (pdf.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("Not a PDF file");
   const id = randomUUID();

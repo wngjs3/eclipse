@@ -18,6 +18,25 @@ npm run dev
   - Claude Code: `npm install -g @anthropic-ai/claude-code`
   - Codex: `npm install -g @openai/codex`
 
+## 크롬 확장 프로그램 설치
+
+Eclipse 확장은 Chrome에서 보고 있는 논문 PDF를 로컬 Eclipse로 바로 보내 줍니다. AI 기능은 Eclipse 앱이 처리하므로, **Eclipse 앱(`npm run dev`)이 켜져 있어야** 동작해요.
+
+1. Chrome 주소창에 `chrome://extensions` 를 입력합니다.
+2. 오른쪽 위 **개발자 모드**를 켭니다.
+3. **압축해제된 확장 프로그램을 로드합니다**를 누르고, eclipse 폴더 안의 **`extension`** 폴더를 선택합니다.
+4. 퍼즐 아이콘(확장 프로그램)에서 Eclipse를 **고정**하면 툴바에 아이콘이 생겨요.
+5. (선택) 내 컴퓨터의 PDF 파일(`file://`)도 보내려면, 확장 프로그램 목록의 Eclipse **세부정보**에서 **파일 URL에 대한 액세스 허용**을 켭니다.
+
+사용법:
+
+- **PDF·arXiv 페이지에서**: 툴바의 Eclipse 아이콘 → **이 PDF를 Eclipse에서 열기**. 라이브러리에 저장되고 리더가 새 탭으로 열려요.
+- **페이지 속 PDF 링크**: 링크를 마우스 오른쪽 버튼으로 누르고 **Eclipse에서 열기**를 선택합니다.
+- **자동으로 열기**: 아이콘 → 설정 → **PDF를 열면 자동으로 Eclipse에서 열기**를 켜면, PDF를 여는 순간 Eclipse 리더로 바뀝니다.
+- 같은 PDF를 다시 보내면 새로 추가하지 않고 기존 논문을 엽니다.
+- 학교·출판사처럼 로그인이 필요한 사이트의 PDF도, 확장이 브라우저의 로그인 상태로 직접 내려받아 전달합니다.
+- Eclipse를 3000번이 아닌 다른 포트로 실행했다면, 아이콘 → 설정 → **Eclipse 주소**를 바꿔 주세요.
+
 ## AI 연동
 
 우측 상단 **AI 연동**(또는 **연동 필요**)을 누르면 연동 창이 열립니다. 터미널에서 따로 로그인할 필요는 없어요.
@@ -95,6 +114,7 @@ src/app/api/ai/                 AI 실행 (Claude Code / Codex CLI 호출, 스�
 src/app/api/connect/            AI 연동 상태·로그인·모델 목록
 src/components/reader/          UI 컴포넌트
 src/lib/reader/                 저장소, CLI 실행, 프롬프트, 연동 로직
+extension/                      크롬 확장 프로그램 (Manifest V3, 빌드 불필요)
 ```
 
 Next.js 16 · React 19 · Tailwind CSS v4 · pdf.js 기반이며, 폰트는 Pretendard(SIL OFL, `public/fonts/`)를 사용합니다.

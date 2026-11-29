@@ -1,0 +1,129 @@
+:root {
+  color-scheme: light;
+  --ink: #1e1b4b;
+  --accent: #7c3aed;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  width: 320px;
+  margin: 0;
+  padding: 14px;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  color: #1f2328;
+  background: #fff;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+header strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.status {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #6b7280;
+}
+.status.up {
+  background: #ecfdf5;
+  color: #047857;
+}
+.status.down {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+section {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+section p {
+  margin: 0 0 6px;
+}
+.title {
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hint {
+  color: #6b7280;
+  font-size: 12px;
+}
+.message {
+  margin-top: 8px !important;
+  color: #b91c1c;
+  font-size: 12px;
+}
+code {
+  display: block;
+  background: #111827;
+  color: #f9fafb;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+button {
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.primary {
+  background: var(--accent);
+  color: #fff;
+  margin-top: 6px;
+}
+.secondary {
+  background: #f3f4f6;
+  color: #1f2328;
+}
+details {
+  margin-top: 10px;
+  color: #374151;
+}
+summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #6b7280;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+.field {
+  display: block;
+  margin-top: 8px;
+}
+.field span {
+  font-size: 12px;
+  color: #6b7280;
+}
+.field input {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  font: inherit;
+}
