@@ -163,9 +163,13 @@ function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; pro
       return {
         system,
         prompt: [
-          "The reader cropped a region (a figure, table or equation) from the paper. Explain it:",
-          "- what it shows and how to read it (axes, symbols, each term of an equation),",
-          "- the key takeaway and how it supports the paper's argument.",
+          "The reader cropped a region (a figure, table or equation) from the paper. Explain it with these short sections (Markdown headings, in the answer language):",
+          "1. 무엇을 보여주나 — what it is and how to read it (axes, legends, symbols, or each term of an equation);",
+          "2. 핵심 관찰 — the main patterns or numbers worth noticing;",
+          "3. 의미 — the takeaway and how it supports the paper's argument;",
+          "4. 주의할 점 — caveats or limitations (scales, baselines, missing error bars, assumptions);",
+          "5. 더 생각해 볼 것 — one or two questions or extension ideas a careful reader might ask.",
+          "Keep each section to a few sentences; skip a section only if it truly does not apply.",
           `\n<context page="${req.page ?? "?"}">\n${nearbyPages(pages, req.page)}\n</context>`,
         ].join("\n"),
       };

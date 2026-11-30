@@ -29,6 +29,7 @@ import { CitationCard, refKey } from "./CitationCard";
 import { HIGHLIGHT_COLORS } from "./highlights";
 import { Markdown } from "./Markdown";
 import { formatMathForCopy, useSettings } from "./settings";
+import { useConnectState } from "./ConnectPanel";
 import type { ChatState, SummaryState } from "./usePanelState";
 import { api } from "./client-api";
 import { AUTO_STYLE, type AutoKind, type AutoPick } from "./useAutoHighlights";
@@ -188,7 +189,7 @@ function NeedsText() {
 
 // ---------- summary tab: keyword dictionary · 3-line summary · detailed summary ----------
 
-function SummaryTab({ textReady, summaryState: st }: Props) {
+function SummaryTab({ textReady, summaryState: st, onJump }: Props) {
   const [selected, setSelected] = useState<string | null>(null);
   if (!textReady) return <NeedsText />;
   if (!st.loaded) return null;
@@ -264,7 +265,9 @@ function SummaryTab({ textReady, summaryState: st }: Props) {
         onStop={() => stop("summary")}
         empty={!summary}
       >
-        <Markdown className={cn(busy.summary && "reader-caret")}>{summary ?? ""}</Markdown>
+        <Markdown className={cn(busy.summary && "reader-caret")} onPage={onJump}>
+          {summary ?? ""}
+        </Markdown>
       </Section>
     </div>
   );
@@ -539,6 +542,46 @@ function NotesTab(props: Props) {
   );
 }
 
+/** Model picker under the chat box (changes the app-wide model, like the header switch). */
+function ChatModelPicker() {
+  const { settings, update } = useSettings();
+  const { state } = useConnectState(false);
+  const value = `${settings.provider}:${settings.provider === "claude" ? settings.claudeModel : settings.codexModel}`;
+  const groups = (["claude", "codex"] as const).map((p) => ({
+    p,
+    label: p === "claude" ? "Claude" : "Codex",
+    ok: !!state?.[p].loggedIn,
+    models: state?.models[p] ?? [],
+  }));
+  return (
+    <label className="flex min-w-0 items-center gap-1 text-xs text-gray-500">
+      <Sparkles className="size-3.5 shrink-0" />
+      <select
+        aria-label="채팅 모델"
+        value={value}
+        onChange={(e) => {
+          const [p, ...rest] = e.target.value.split(":");
+          const id = rest.join(":");
+          update(p === "claude" ? { provider: "claude", claudeModel: id } : { provider: "codex", codexModel: id });
+        }}
+        className="max-w-56 min-w-0 truncate rounded-md bg-transparent py-0.5 outline-none hover:bg-gray-100"
+      >
+        {!state && <option value={value}>{settings.provider === "claude" ? "Claude" : "Codex"} · 기본 모델</option>}
+        {groups.map((g) => (
+          <optgroup key={g.p} label={g.ok ? g.label : `${g.label} (연동 필요)`}>
+            <option value={`${g.p}:`}>{g.label} · 기본(최신) 모델</option>
+            {g.models.map((m) => (
+              <option key={m.id} value={`${g.p}:${m.id}`}>
+                {g.label} · {m.label.replace(/^Claude /, "")}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 // ---------- note tab: a free-form Markdown note per paper ----------
 
 function NoteTab({ paperId, highlights, page }: Props) {
@@ -805,7 +848,7 @@ function ReferencesTab({ paperId, references, refSummaries, onRefSummary, textRe
   );
 }
 
-function ChatTab({ textReady, page, chatSeed, onChatSeedUsed, chatState: chat }: Props) {
+function ChatTab({ textReady, page, chatSeed, onChatSeedUsed, chatState: chat, onJump }: Props) {
   const endRef = useRef<HTMLDivElement | null>(null);
   const { messages, input, setInput, busy, send, stop, clear } = chat;
 
@@ -847,7 +890,9 @@ function ChatTab({ textReady, page, chatSeed, onChatSeedUsed, chatState: chat }:
           ) : (
             <div key={i} className="mr-2">
               {m.content ? (
-                <Markdown className={busy && i === messages.length - 1 ? "reader-caret" : undefined}>{m.content}</Markdown>
+                <Markdown className={busy && i === messages.length - 1 ? "reader-caret" : undefined} onPage={onJump}>
+                  {m.content}
+                </Markdown>
               ) : (
                 <Loader2 className="size-4 animate-spin text-gray-400" />
               )}
@@ -887,11 +932,14 @@ function ChatTab({ textReady, page, chatSeed, onChatSeedUsed, chatState: chat }:
             </button>
           )}
         </div>
-        {messages.length > 0 && !busy && (
-          <button type="button" onClick={clear} className="mt-2 text-xs text-gray-400 hover:text-gray-600">
-            대화 지우기
-          </button>
-        )}
+        <div className="mt-2 flex items-center gap-2">
+          <ChatModelPicker />
+          {messages.length > 0 && !busy && (
+            <button type="button" onClick={clear} className="ml-auto text-xs text-gray-400 hover:text-gray-600">
+              대화 지우기
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -18,7 +18,8 @@ Local PDF paper reader. Papers and all per-paper data live on disk in `.eclipse/
 
 ## Layout
 - `src/app/page.tsx` — library; `src/app/paper/[id]/` — reader (client-only, pdf.js)
-- `src/app/api/papers/**` — paper CRUD, PDF bytes, per-paper data (`?kind=text|summary|chat|explanations|translations`)
+- `src/app/api/papers/**` — paper CRUD, PDF bytes, per-paper data (`?kind=text|summary|chat|explanations|translations` and JSON docs: highlights, autohl, drawings, note, keywords, tldr, …), `related/` (recommended + citing papers)
+- `src/app/api/folders/route.ts` — library folders (create / rename / delete)
 - `src/app/api/ai/route.ts` — streams CLI output as text/plain
 - `src/app/api/connect/route.ts` — CLI install/login status, sign-in sessions, model catalogs
 - `src/lib/reader/` — `storage.ts` (disk, incl. per-paper JSON docs), `cli.ts` (spawn claude/codex), `connect.ts` (auth + models), `prompts.ts`, `local-only.ts`, `references.ts` (reference-list parsing, citation matching), `lookup.ts` (Semantic Scholar → arXiv metadata, cached)
