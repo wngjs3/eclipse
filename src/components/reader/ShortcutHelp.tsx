@@ -26,6 +26,13 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
       ["마우스 오른쪽 버튼", "Eclipse 메뉴"],
     ],
   },
+  {
+    title: "필기",
+    items: [
+      ["P", "필기 모드 켜기 / 끄기"],
+      ["Ctrl·⌘ Z / Shift+Z", "실행 취소 / 다시 실행"],
+    ],
+  },
   { title: "기타", items: [["Esc", "팝업·모드 닫기"], ["?", "이 도움말"]] },
 ];
 

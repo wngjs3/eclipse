@@ -19,6 +19,7 @@ import {
   Search as SearchIcon,
   Keyboard,
   Highlighter,
+  PenLine,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -39,6 +40,7 @@ import { engineFor, SettingsProvider, themeProps, translationEngineFor, useSetti
 import { PageSideTab, TranslationPane, usePageTranslations } from "./PageTranslation";
 import { linkAt, loadLinks, locateMention, mentionIn, resolveDest, type LinkArea, type LinkTarget } from "./internalLinks";
 import { LinkPreview } from "./LinkPreview";
+import { DrawingLayer, DrawPalette, PEN_COLORS, type DrawTool, type Stroke } from "./Drawing";
 import { useAutoHighlights, type AutoPick, type AutoRects } from "./useAutoHighlights";
 import { findSentence, indexOfPosition, locateSegments, pageIndex, parseAligned, rectsFor } from "./alignment";
 import { PANEL_TABS, SidePanel, type PanelTab } from "./SidePanel";
@@ -236,6 +238,52 @@ function Reader({ id }: { id: string }) {
   useEffect(() => {
     historyRef.current = history;
   }, [history]);
+  // ---------- freehand drawing ----------
+  const [drawTool, setDrawTool] = useState<DrawTool | null>(null);
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const strokesRef = useRef<Stroke[]>([]);
+  const undoStack = useRef<{ add: Stroke[]; remove: Stroke[] }[]>([]);
+  const redoStack = useRef<{ add: Stroke[]; remove: Stroke[] }[]>([]);
+  const [, setHistoryTick] = useState(0);
+  const strokeSave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    api
+      .getDoc<Stroke[]>(id, "drawings")
+      .then((d) => {
+        strokesRef.current = d ?? [];
+        setStrokes(d ?? []);
+      })
+      .catch(() => undefined);
+  }, [id]);
+  const applyStrokes = (change: { add: Stroke[]; remove: Stroke[] }, record: "undo" | "redo" | "new") => {
+    const removeIds = new Set(change.remove.map((s) => s.id));
+    const next = [...strokesRef.current.filter((s) => !removeIds.has(s.id)), ...change.add];
+    strokesRef.current = next;
+    setStrokes(next);
+    const inverse = { add: change.remove, remove: change.add };
+    if (record === "new") {
+      undoStack.current.push(inverse);
+      redoStack.current = [];
+    } else if (record === "undo") redoStack.current.push(inverse);
+    else undoStack.current.push(inverse);
+    setHistoryTick((t) => t + 1);
+    if (strokeSave.current) clearTimeout(strokeSave.current);
+    strokeSave.current = setTimeout(() => void api.putDoc(id, "drawings", strokesRef.current).catch(() => undefined), 500);
+  };
+  const undoStroke = () => {
+    const c = undoStack.current.pop();
+    if (c) applyStrokes(c, "undo");
+  };
+  const redoStroke = () => {
+    const c = redoStack.current.pop();
+    if (c) applyStrokes(c, "redo");
+  };
+  const strokesByPage = useMemo(() => {
+    const m = new Map<number, Stroke[]>();
+    for (const s of strokes) m.set(s.page, [...(m.get(s.page) ?? []), s]);
+    return m;
+  }, [strokes]);
+
   const saveHighlights = (next: Highlight[]) => {
     highlightsRef.current = next;
     setHighlights(next);
@@ -607,7 +655,7 @@ function Reader({ id }: { id: string }) {
 
   // Click: highlight or citation under the pointer. Drag: selection popup.
   const onMouseUp = (e: React.MouseEvent) => {
-    if (capture) return;
+    if (capture || drawTool) return;
     const { clientX, clientY } = e;
     const target = e.target as HTMLElement;
     setTimeout(() => {
@@ -908,6 +956,24 @@ function Reader({ id }: { id: string }) {
         </button>
         <button
           type="button"
+          onClick={() => {
+            setDrawTool((t) => (t ? null : { tool: "pen", color: PEN_COLORS[1], width: 2.4 }));
+            setCapture(false);
+            setPopup(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium",
+            drawTool ? "bg-violet-600 text-white" : "text-gray-700 hover:bg-gray-100",
+          )}
+          title="펜으로 필기하기 (P)"
+          aria-pressed={!!drawTool}
+        >
+          <PenLine className="size-4" />
+          <span className="max-md:hidden">필기</span>
+        </button>
+        <button
+          type="button"
           disabled={!textReady}
           onClick={() => {
             update({ autoHighlight: !settings.autoHighlight });
@@ -1009,6 +1075,19 @@ function Reader({ id }: { id: string }) {
                   syncRects={translateMode && sync?.page === i + 1 ? sync.rects : undefined}
                   searchRects={searchRects.get(i + 1)}
                   autoRects={settings.autoHighlight ? autoRects.get(i + 1) : undefined}
+                  overlay={
+                    <DrawingLayer
+                      page={i + 1}
+                      width={s.width}
+                      height={s.height}
+                      strokes={strokesByPage.get(i + 1) ?? NO_STROKES}
+                      tool={drawTool}
+                      onAdd={(st) => applyStrokes({ add: [st], remove: [] }, "new")}
+                      onErase={(ids) =>
+                        applyStrokes({ add: [], remove: strokesRef.current.filter((x) => ids.includes(x.id)) }, "new")
+                      }
+                    />
+                  }
                   onCapture={onCapture}
                   registerEl={registerEl}
                   aside={
@@ -1235,8 +1314,12 @@ function Reader({ id }: { id: string }) {
           if (mod && k === "-") return zoomStep(-1), true;
           if (mod && k === "0") return zoomTo(fitScale(translateMode)), true;
           if (mod && (k === "f" || k === "F")) return setSearch((s) => ({ ...s, open: true })), true;
+          if (mod && drawTool && (k === "z" || k === "Z")) return (e.shiftKey ? redoStroke() : undoStroke()), true;
+          if (mod && drawTool && (k === "y" || k === "Y")) return redoStroke(), true;
           if (mod) return false;
           if (k === "?") return setShowHelp(true), true;
+          if ((k === "p" || k === "P") && !popup)
+            return setDrawTool((t) => (t ? null : { tool: "pen", color: PEN_COLORS[1], width: 2.4 })), true;
           if (popup) {
             const colors: HighlightColor[] = ["yellow", "green", "blue", "pink", "purple"];
             if (/^[1-5]$/.test(k)) return addHighlight(colors[Number(k) - 1]), true;
@@ -1253,9 +1336,26 @@ function Reader({ id }: { id: string }) {
         }}
       />
       {showHelp && <ShortcutHelp onClose={() => setShowHelp(false)} />}
+      {drawTool && (
+        <DrawPalette
+          tool={drawTool}
+          onTool={setDrawTool}
+          canUndo={undoStack.current.length > 0}
+          canRedo={redoStack.current.length > 0}
+          onUndo={undoStroke}
+          onRedo={redoStroke}
+          onClearPage={() => {
+            const mine = strokesRef.current.filter((x) => x.page === page);
+            if (mine.length && confirm(`${page}쪽의 필기 ${mine.length}개를 지울까요? (실행 취소 가능)`))
+              applyStrokes({ add: [], remove: mine }, "new");
+          }}
+          onClose={() => setDrawTool(null)}
+        />
+      )}
       <EscapeHandler
         onEscape={() => {
           if (capture) return setCapture(false);
+          if (drawTool) return setDrawTool(null);
           if (search.open) return setSearch((s) => ({ ...s, open: false }));
           setPopup(null);
           setCitePopover(null);
@@ -1294,6 +1394,7 @@ function EscapeHandler({ onEscape }: { onEscape: () => void }) {
 }
 
 const NO_HIGHLIGHTS: Highlight[] = [];
+const NO_STROKES: Stroke[] = [];
 
 function HighlightEditor({
   highlight: h,

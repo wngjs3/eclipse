@@ -33,6 +33,8 @@ interface Props {
   searchRects?: { rects: Highlight["rects"]; active: boolean }[];
   /** AI auto highlights (key sentences) located on this page. */
   autoRects?: AutoRects[];
+  /** Layer drawn above the text (freehand drawing). */
+  overlay?: React.ReactNode;
   onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
   /** Extra UI attached to the page (e.g. the floating translate tab on its right edge). */
   aside?: React.ReactNode;
@@ -40,7 +42,7 @@ interface Props {
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, searchRects, autoRects, onCapture, registerEl, aside }: Props) {
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, searchRects, autoRects, overlay, onCapture, registerEl, aside }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +216,7 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
             />
           ))}
       <div ref={textRef} className="textLayer" />
+      {overlay}
       {aside}
       {rendered !== scale && (
         <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400">{pageNumber}</div>
