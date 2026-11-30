@@ -154,3 +154,16 @@ export const readTranslations = (id: string) =>
   readJson<Record<string, string>>(path.join(paperDir(id), "translations.json"), {});
 export const saveTranslations = (id: string, t: Record<string, string>) =>
   writeJson(path.join(paperDir(id), "translations.json"), t);
+
+/** Small per-paper JSON documents (highlights, references, keywords, tl;dr, …). */
+export const PAPER_DOCS = ["highlights", "references", "keywords", "tldr", "refsummaries"] as const;
+export type PaperDoc = (typeof PAPER_DOCS)[number];
+
+export const readDoc = <T>(id: string, doc: PaperDoc, fallback: T) =>
+  readJson<T>(path.join(paperDir(id), `${doc}.json`), fallback);
+export const saveDoc = (id: string, doc: PaperDoc, value: unknown) =>
+  writeJson(path.join(paperDir(id), `${doc}.json`), value);
+
+/** App-wide JSON cache file (e.g. paper metadata lookups), outside any paper folder. */
+export const readCache = <T>(name: string, fallback: T) => readJson<T>(path.join(LIBRARY_ROOT, `_${name}.json`), fallback);
+export const saveCache = (name: string, value: unknown) => writeJson(path.join(LIBRARY_ROOT, `_${name}.json`), value);

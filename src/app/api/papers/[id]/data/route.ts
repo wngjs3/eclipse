@@ -3,6 +3,10 @@ import { assertLocal } from "@/lib/reader/local-only";
 import {
   assertId,
   getPaper,
+  PAPER_DOCS,
+  type PaperDoc,
+  readDoc,
+  saveDoc,
   readChat,
   readExplanations,
   readPageTexts,
@@ -20,8 +24,9 @@ import type { ChatMessage, ExplanationEntry } from "@/lib/reader/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type Kind = "text" | "summary" | "chat" | "explanations" | "translations";
-const KINDS = new Set<Kind>(["text", "summary", "chat", "explanations", "translations"]);
+type Kind = "text" | "summary" | "chat" | "explanations" | "translations" | PaperDoc;
+const KINDS = new Set<Kind>(["text", "summary", "chat", "explanations", "translations", ...PAPER_DOCS]);
+const isDoc = (k: Kind): k is PaperDoc => (PAPER_DOCS as readonly string[]).includes(k);
 
 async function resolve(request: NextRequest, ctx: RouteContext<"/api/papers/[id]/data">) {
   const denied = assertLocal(request);
@@ -43,6 +48,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/papers/[
   const r = await resolve(request, ctx);
   if ("denied" in r) return r.denied;
   const { id, kind } = r;
+  if (isDoc(kind)) return Response.json(await readDoc<unknown>(id, kind, null));
   switch (kind) {
     case "text":
       return Response.json(await readPageTexts(id));
@@ -63,6 +69,11 @@ export async function PUT(request: NextRequest, ctx: RouteContext<"/api/papers/[
   const { id, kind } = r;
   try {
     const body: unknown = await request.json();
+    if (isDoc(kind)) {
+      if (JSON.stringify(body).length > 5_000_000) throw new Error("too large");
+      await saveDoc(id, kind, body);
+      return new Response(null, { status: 204 });
+    }
     switch (kind) {
       case "text": {
         const pages = body as string[];

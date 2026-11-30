@@ -5,7 +5,16 @@ export type Provider = "claude" | "codex";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
-export type AiTask = "explain" | "translate" | "translate-page" | "summary" | "chat" | "figure";
+export type AiTask =
+  | "explain"
+  | "translate"
+  | "translate-page"
+  | "summary"
+  | "chat"
+  | "figure"
+  | "keywords"
+  | "tldr"
+  | "ref-summary";
 
 export interface PaperMeta {
   id: string;
@@ -80,4 +89,54 @@ export interface ConnectState {
   codex: ProviderStatus;
   models: Record<Provider, ModelOption[]>;
   sessions: Partial<Record<Provider, LoginSession>>;
+}
+
+export type HighlightColor = "yellow" | "green" | "blue" | "pink";
+
+export interface Highlight {
+  id: string;
+  page: number;
+  color: HighlightColor;
+  text: string;
+  /** Boxes as fractions (0–1) of the page width/height, so they survive zooming. */
+  rects: { x: number; y: number; w: number; h: number }[];
+  note: string;
+  createdAt: string;
+}
+
+export interface Reference {
+  label: string; // "12" for numeric styles, "Smith 2020" for author–year
+  text: string; // raw reference text
+  title: string | null;
+  year: string | null;
+  firstAuthor: string | null;
+  arxivId: string | null;
+  doi: string | null;
+  url: string | null;
+}
+
+export interface ReferenceList {
+  style: "numeric" | "author-year" | "none";
+  items: Reference[];
+}
+
+/** Metadata about a cited paper from Semantic Scholar / arXiv. */
+export interface PaperLookup {
+  found: boolean;
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  abstract: string | null;
+  tldr: string | null;
+  citationCount: number | null;
+  url: string | null; // landing page
+  pdfUrl: string | null; // open-access PDF, if any
+  arxivId: string | null;
+  source: "semanticscholar" | "arxiv" | null;
+}
+
+export interface Keyword {
+  term: string;
+  definition: string;
 }

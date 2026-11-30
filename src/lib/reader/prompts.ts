@@ -94,6 +94,33 @@ export function buildPrompt(req: AiRequest, pages: string[]): { system: string; 
         ].join("\n"),
       };
     }
+    case "keywords":
+      return {
+        system: `${system}\nFor this task, output only JSON with no code fences and no commentary.`,
+        prompt: [
+          "List the 8–12 most important technical terms, methods, datasets and named concepts a reader must know to understand this paper.",
+          `Output a JSON array: [{"term": "...", "definition": "..."}]. Keep each term as written in the paper (usually English). Write each definition in ${lang}, 1–2 sentences, explaining what it means in this paper.`,
+          `\n<paper>\n${paperContext(pages, 120_000)}\n</paper>`,
+        ].join("\n"),
+      };
+    case "tldr":
+      return {
+        system,
+        prompt: [
+          `Summarize the paper in exactly 3 numbered lines in ${lang}: (1) what problem and what they built/propose, (2) how it works, (3) the key result with numbers.`,
+          "Start each line with one fitting emoji. Each line at most 2 sentences. Output only the 3 lines.",
+          `\n<paper>\n${paperContext(pages, 120_000)}\n</paper>`,
+        ].join("\n"),
+      };
+    case "ref-summary":
+      return {
+        system,
+        prompt: [
+          `Summarize this cited paper in ${lang} in 2–3 sentences: what it does and why it matters. Then add one line starting with "→" that says why the current paper likely cites it, using the citing context if given.`,
+          `\n<cited_paper>\n${sel}\n</cited_paper>`,
+          req.question ? `\n<citing_context>\n${req.question}\n</citing_context>` : "",
+        ].join("\n"),
+      };
     case "figure":
       return {
         system,

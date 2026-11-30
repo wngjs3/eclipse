@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { Highlight } from "@/lib/reader/types";
+import { HIGHLIGHT_COLORS } from "./highlights";
 
 export interface PageSize {
   width: number; // PDF points at scale 1
@@ -22,12 +24,14 @@ interface Props {
   scale: number;
   visible: boolean;
   captureMode: boolean;
+  highlights: Highlight[];
+  activeHighlight: string | null;
   onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
   registerEl: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, onCapture, registerEl }: Props) {
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, onCapture, registerEl }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -136,6 +140,35 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, on
       }
     >
       <canvas ref={canvasRef} className="page-canvas" aria-label={`Page ${pageNumber}`} />
+      <div className="pointer-events-none absolute inset-0 mix-blend-multiply" aria-hidden>
+        {highlights.map((h) =>
+          h.rects.map((r, i) => (
+            <div
+              key={`${h.id}-${i}`}
+              className="absolute rounded-[2px]"
+              style={{
+                left: `${r.x * 100}%`,
+                top: `${r.y * 100}%`,
+                width: `${r.w * 100}%`,
+                height: `${r.h * 100}%`,
+                background: HIGHLIGHT_COLORS[h.color].fill,
+                outline: activeHighlight === h.id ? `2px solid ${HIGHLIGHT_COLORS[h.color].dot}` : undefined,
+              }}
+            />
+          )),
+        )}
+      </div>
+      {highlights.some((h) => h.note) &&
+        highlights
+          .filter((h) => h.note && h.rects[0])
+          .map((h) => (
+            <span
+              key={`note-${h.id}`}
+              title={h.note}
+              className="pointer-events-none absolute z-[1] size-2.5 -translate-x-full rounded-full ring-2 ring-white"
+              style={{ left: `${(h.rects[0].x) * 100}%`, top: `${h.rects[0].y * 100}%`, background: HIGHLIGHT_COLORS[h.color].dot }}
+            />
+          ))}
       <div ref={textRef} className="textLayer" />
       {rendered !== scale && (
         <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400">{pageNumber}</div>

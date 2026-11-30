@@ -21,7 +21,8 @@ Local PDF paper reader. Papers and all per-paper data live on disk in `.eclipse/
 - `src/app/api/papers/**` — paper CRUD, PDF bytes, per-paper data (`?kind=text|summary|chat|explanations|translations`)
 - `src/app/api/ai/route.ts` — streams CLI output as text/plain
 - `src/app/api/connect/route.ts` — CLI install/login status, sign-in sessions, model catalogs
-- `src/lib/reader/` — `storage.ts` (disk), `cli.ts` (spawn claude/codex), `connect.ts` (auth + models), `prompts.ts`, `local-only.ts`
+- `src/lib/reader/` — `storage.ts` (disk, incl. per-paper JSON docs), `cli.ts` (spawn claude/codex), `connect.ts` (auth + models), `prompts.ts`, `local-only.ts`, `references.ts` (reference-list parsing, citation matching), `lookup.ts` (Semantic Scholar → arXiv metadata, cached)
+- `src/app/api/papers/[id]/references/`, `src/app/api/lookup/` — reference list, cited-paper metadata
 - `src/components/reader/` — UI
 - `extension/` — Chrome extension (MV3, plain JS). Its fixed ID (`key` in manifest.json) must match `EXTENSION_ID` in `src/lib/reader/local-only.ts`.
 

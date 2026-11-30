@@ -9,7 +9,7 @@ import { assertLocal } from "@/lib/reader/local-only";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const TASKS = new Set(["explain", "translate", "translate-page", "summary", "chat", "figure"]);
+const TASKS = new Set(["explain", "translate", "translate-page", "summary", "chat", "figure", "keywords", "tldr", "ref-summary"]);
 
 /** Streams the CLI's answer as plain text. Errors after the stream starts are appended as "\n\n[오류] ...". */
 export async function POST(request: NextRequest) {
@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
   if (!(await getPaper(body.paperId))) return Response.json({ error: "paper not found" }, { status: 404 });
 
   const pages = await readPageTexts(body.paperId);
-  if (pages.length === 0 && body.task !== "figure") {
+  if (pages.length === 0 && body.task !== "figure" && body.task !== "ref-summary") {
     return Response.json({ error: "paper text not extracted yet" }, { status: 409 });
   }
 

@@ -14,14 +14,19 @@ import {
   Plus,
   ScanSearch,
   Sparkles,
+  StickyNote,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import "pdfjs-dist/web/pdf_viewer.css";
 import { cn } from "@/lib/utils";
-import type { ExplanationEntry, PaperMeta } from "@/lib/reader/types";
+import type { ExplanationEntry, Highlight, HighlightColor, PaperMeta, Reference, ReferenceList } from "@/lib/reader/types";
+import { matchReferences } from "@/lib/reader/references";
 import { AnswerCard, type CardState } from "./AnswerCard";
+import { CitationCard } from "./CitationCard";
+import { HIGHLIGHT_COLORS, highlightAt, rectsFromRange, type PageRects } from "./highlights";
 import { EclipseMark } from "./EclipseLogo";
 import { api, streamAi } from "./client-api";
 import { PdfPage, type PageSize, type Rect } from "./PdfPage";
@@ -46,10 +51,25 @@ interface SelectionPopup {
   page: number;
   top: number;
   left: number;
+  ranges: PageRects[];
+}
+
+interface CitePopover {
+  refs: Reference[];
+  context: string;
+  top: number;
+  left: number;
+}
+
+interface HighlightPopover {
+  id: string;
+  top: number;
+  left: number;
+  focusNote: boolean;
 }
 
 function Reader({ id }: { id: string }) {
-  const { settings } = useSettings();
+  const { settings, update } = useSettings();
   const [paper, setPaper] = useState<PaperMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
@@ -69,6 +89,12 @@ function Reader({ id }: { id: string }) {
   const [history, setHistory] = useState<ExplanationEntry[]>([]);
   const [chatSeed, setChatSeed] = useState<string | null>(null);
   const [pendingTranslate, setPendingTranslate] = useState<number | null>(null);
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
+  const [hlPopover, setHlPopover] = useState<HighlightPopover | null>(null);
+  const [references, setReferences] = useState<ReferenceList | null>(null);
+  const [refSummaries, setRefSummaries] = useState<Record<string, string>>({});
+  const [citePopover, setCitePopover] = useState<CitePopover | null>(null);
+  const highlightsRef = useRef<Highlight[]>([]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -89,6 +115,18 @@ function Reader({ id }: { id: string }) {
         setPage(meta.lastPage || 1);
         void api.updatePaper(id, { lastOpenedAt: new Date().toISOString() });
         api.getData.explanations(id).then((h) => !cancelled && setHistory(h)).catch(() => undefined);
+        api
+          .getDoc<Highlight[]>(id, "highlights")
+          .then((h) => {
+            if (cancelled || !h) return;
+            highlightsRef.current = h;
+            setHighlights(h);
+          })
+          .catch(() => undefined);
+        api
+          .getDoc<Record<string, string>>(id, "refsummaries")
+          .then((m) => !cancelled && m && setRefSummaries(m))
+          .catch(() => undefined);
 
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
@@ -140,6 +178,12 @@ function Reader({ id }: { id: string }) {
     };
   }, [id]);
 
+  // Reference list (parsed on the server from the extracted text).
+  useEffect(() => {
+    if (!textReady) return;
+    api.references(id).then(setReferences).catch(() => setReferences({ style: "none", items: [] }));
+  }, [textReady, id]);
+
   // Fit width on first load.
   useEffect(() => {
     if (fitDone || sizes.length === 0 || !scrollRef.current) return;
@@ -157,6 +201,24 @@ function Reader({ id }: { id: string }) {
   useEffect(() => {
     historyRef.current = history;
   }, [history]);
+  const saveHighlights = (next: Highlight[]) => {
+    highlightsRef.current = next;
+    setHighlights(next);
+    void api.putDoc(id, "highlights", next).catch(() => undefined);
+  };
+  const updateHighlight = (hid: string, patch: Partial<Highlight>) =>
+    saveHighlights(highlightsRef.current.map((h) => (h.id === hid ? { ...h, ...patch } : h)));
+  const deleteHighlight = (hid: string) => {
+    saveHighlights(highlightsRef.current.filter((h) => h.id !== hid));
+    setHlPopover(null);
+  };
+  const saveRefSummary = (key: string, text: string) =>
+    setRefSummaries((m) => {
+      const next = { ...m, [key]: text };
+      queueMicrotask(() => void api.putDoc(id, "refsummaries", next).catch(() => undefined));
+      return next;
+    });
+
   const saveHistory = (next: ExplanationEntry[]) => {
     historyRef.current = next;
     setHistory(next);
@@ -232,26 +294,80 @@ function Reader({ id }: { id: string }) {
     zoomTo(ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, idx))] ?? scale);
   };
 
-  // Text selection → floating action popup.
-  const onMouseUp = () => {
+  // Click: highlight or citation under the pointer. Drag: selection popup.
+  const onMouseUp = (e: React.MouseEvent) => {
     if (capture) return;
+    const { clientX, clientY } = e;
+    const target = e.target as HTMLElement;
     setTimeout(() => {
       const sel = window.getSelection();
       const text = sel?.toString().replace(/\s+/g, " ").trim() ?? "";
-      if (!sel || sel.rangeCount === 0 || text.length < 2) return setPopup(null);
+      const c = contentRef.current;
+      if (!c) return;
+      const cr = c.getBoundingClientRect();
+      if (!sel || sel.rangeCount === 0 || text.length < 2) {
+        setPopup(null);
+        if (target.closest("[data-popup],[data-popover]")) return;
+        const pageEl = target.closest<HTMLElement>(".reader-page");
+        if (!pageEl) return;
+        const pb = pageEl.getBoundingClientRect();
+        const pageNo = Number(pageEl.dataset.page);
+        const hit = highlightAt(highlightsRef.current, pageNo, (clientX - pb.left) / pb.width, (clientY - pb.top) / pb.height);
+        const cite = citationAt(clientX, clientY);
+        if (cite && references?.items.length) {
+          const refs = matchReferences(references.items, cite.snippet);
+          if (refs.length) {
+            setHlPopover(null);
+            setCitePopover({
+              refs,
+              context: cite.context,
+              top: clientY - cr.top + 14,
+              left: Math.max(8, Math.min(cr.width - 436, clientX - cr.left - 200)),
+            });
+            return;
+          }
+        }
+        if (hit) {
+          setCitePopover(null);
+          setHlPopover({ id: hit.id, top: clientY - cr.top + 12, left: Math.max(8, Math.min(cr.width - 300, clientX - cr.left - 140)), focusNote: false });
+        }
+        return;
+      }
       const range = sel.getRangeAt(0);
       const node = range.commonAncestorContainer;
       const pageEl = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".reader-page");
-      if (!pageEl || !contentRef.current) return setPopup(null);
+      if (!pageEl) return setPopup(null);
       const r = range.getBoundingClientRect();
-      const c = contentRef.current.getBoundingClientRect();
+      setCitePopover(null);
+      setHlPopover(null);
       setPopup({
         text: text.slice(0, 4000),
         page: Number(pageEl.dataset.page),
-        top: r.top - c.top - 44,
-        left: Math.max(8, Math.min(c.width - 300, r.left - c.left + r.width / 2 - 150)),
+        top: r.top - cr.top - 44,
+        left: Math.max(8, Math.min(cr.width - 430, r.left - cr.left + r.width / 2 - 215)),
+        ranges: rectsFromRange(range, pageEls.current),
       });
     }, 0);
+  };
+
+  const addHighlight = (color: HighlightColor, withNote = false) => {
+    if (!popup) return;
+    const created: Highlight[] = popup.ranges
+      .filter((pr) => pr.rects.length)
+      .map((pr) => ({
+        id: crypto.randomUUID(),
+        page: pr.page,
+        color,
+        text: pr.text,
+        rects: pr.rects,
+        note: "",
+        createdAt: new Date().toISOString(),
+      }));
+    if (!created.length) return;
+    saveHighlights([...highlightsRef.current, ...created]);
+    window.getSelection()?.removeAllRanges();
+    if (withNote) setHlPopover({ id: created[0].id, top: popup.top + 88, left: popup.left + 60, focusNote: true });
+    setPopup(null);
   };
 
   const placeCard = (top: number, left: number) => {
@@ -323,6 +439,20 @@ function Reader({ id }: { id: string }) {
   };
 
   const deleteHistory = (hid: string) => saveHistory(historyRef.current.filter((x) => x.id !== hid));
+
+  const highlightsByPage = useMemo(() => {
+    const m = new Map<number, Highlight[]>();
+    for (const h of highlights) m.set(h.page, [...(m.get(h.page) ?? []), h]);
+    return m;
+  }, [highlights]);
+
+  const jumpToHighlight = (h: Highlight) => {
+    const el = pageEls.current.get(h.page);
+    if (!el || !scrollRef.current) return;
+    const y = el.offsetTop + (h.rects[0]?.y ?? 0) * el.offsetHeight - 120;
+    scrollRef.current.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+    setHlPopover(null);
+  };
 
   const numPages = sizes.length;
   const totalHeight = useMemo(
@@ -418,7 +548,7 @@ function Reader({ id }: { id: string }) {
         </button>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className={cn("flex min-h-0 flex-1", settings.panelPosition === "bottom" && panelOpen && "flex-col")}>
         {/* Pages */}
         <div ref={scrollRef} onScroll={onScroll} className={cn("relative min-w-0 flex-1 overflow-auto", capture && "reader-capture")}>
           {capture && (
@@ -452,6 +582,8 @@ function Reader({ id }: { id: string }) {
                   scale={scale}
                   visible={visible.has(i + 1)}
                   captureMode={capture}
+                  highlights={highlightsByPage.get(i + 1) ?? NO_HIGHLIGHTS}
+                  activeHighlight={hlPopover?.id ?? null}
                   onCapture={onCapture}
                   registerEl={registerEl}
                 />
@@ -462,6 +594,22 @@ function Reader({ id }: { id: string }) {
                   className="absolute z-30 flex items-center gap-0.5 rounded-xl border border-gray-200 bg-white p-1 text-xs shadow-lg"
                   style={{ top: popup.top, left: popup.left }}
                 >
+                  <div className="flex items-center gap-1 px-1.5" role="group" aria-label="하이라이트">
+                    {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        title={`${HIGHLIGHT_COLORS[col].label} 하이라이트`}
+                        aria-label={`${HIGHLIGHT_COLORS[col].label} 하이라이트`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => addHighlight(col)}
+                        className="size-4 rounded-full ring-1 ring-black/10 transition-transform hover:scale-125"
+                        style={{ background: HIGHLIGHT_COLORS[col].dot }}
+                      />
+                    ))}
+                  </div>
+                  <PopupButton icon={StickyNote} label="메모" onClick={() => addHighlight("yellow", true)} />
+                  <span className="mx-0.5 h-4 w-px bg-gray-200" />
                   <PopupButton icon={Sparkles} label="설명" onClick={() => actOnSelection("explain")} />
                   <PopupButton icon={Languages} label="번역" onClick={() => actOnSelection("translate")} />
                   <PopupButton
@@ -495,6 +643,44 @@ function Reader({ id }: { id: string }) {
                   }}
                 />
               ))}
+              {citePopover && (
+                <div
+                  data-popover
+                  className="absolute z-40 max-h-[70vh] w-[420px] max-w-[calc(100vw-32px)] space-y-2 overflow-y-auto rounded-2xl border border-gray-200 bg-[#f7f7f9] p-2 shadow-[0_16px_48px_-12px_rgba(0,0,0,0.35)]"
+                  style={{ top: citePopover.top, left: citePopover.left }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onMouseUp={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center px-1 text-xs text-gray-500">
+                    인용된 논문 {citePopover.refs.length}편
+                    <button type="button" aria-label="닫기" onClick={() => setCitePopover(null)} className="ml-auto rounded p-1 hover:bg-gray-200">
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                  {citePopover.refs.map((r, i) => (
+                    <CitationCard
+                      key={`${r.label}-${i}`}
+                      paperId={id}
+                      reference={r}
+                      context={citePopover.context}
+                      summary={refSummaries[r.arxivId ?? r.doi ?? r.title ?? r.text.slice(0, 80)]}
+                      onSummary={saveRefSummary}
+                      defaultOpen={citePopover.refs.length <= 2 || i === 0}
+                    />
+                  ))}
+                </div>
+              )}
+              {hlPopover && (
+                <HighlightEditor
+                  highlight={highlights.find((x) => x.id === hlPopover.id) ?? null}
+                  top={hlPopover.top}
+                  left={hlPopover.left}
+                  focusNote={hlPopover.focusNote}
+                  onUpdate={updateHighlight}
+                  onDelete={deleteHighlight}
+                  onClose={() => setHlPopover(null)}
+                />
+              )}
             </div>
           )}
           {extracting && (
@@ -520,6 +706,15 @@ function Reader({ id }: { id: string }) {
             onChatSeedUsed={clearChatSeed}
             pendingTranslate={pendingTranslate}
             onTranslateHandled={clearPendingTranslate}
+            highlights={highlights}
+            onUpdateHighlight={updateHighlight}
+            onDeleteHighlight={deleteHighlight}
+            onJumpHighlight={(h) => jumpToHighlight(h)}
+            references={references}
+            refSummaries={refSummaries}
+            onRefSummary={saveRefSummary}
+            position={settings.panelPosition}
+            onTogglePosition={() => update({ panelPosition: settings.panelPosition === "right" ? "bottom" : "right" })}
           />
         ) : (
           <nav className="flex w-12 shrink-0 flex-col items-center gap-1 border-l border-gray-200 bg-white py-2">
@@ -541,7 +736,14 @@ function Reader({ id }: { id: string }) {
           </nav>
         )}
       </div>
-      <EscapeHandler onEscape={() => (capture ? setCapture(false) : setPopup(null))} />
+      <EscapeHandler
+        onEscape={() => {
+          if (capture) return setCapture(false);
+          setPopup(null);
+          setCitePopover(null);
+          setHlPopover(null);
+        }}
+      />
     </div>
   );
 }
@@ -571,4 +773,124 @@ function EscapeHandler({ onEscape }: { onEscape: () => void }) {
     return () => window.removeEventListener("keydown", h);
   }, []);
   return null;
+}
+
+const NO_HIGHLIGHTS: Highlight[] = [];
+
+function HighlightEditor({
+  highlight: h,
+  top,
+  left,
+  focusNote,
+  onUpdate,
+  onDelete,
+  onClose,
+}: {
+  highlight: Highlight | null;
+  top: number;
+  left: number;
+  focusNote: boolean;
+  onUpdate: (id: string, patch: Partial<Highlight>) => void;
+  onDelete: (id: string) => void;
+  onClose: () => void;
+}) {
+  if (!h) return null;
+  return (
+    <div
+      data-popover
+      className="absolute z-40 w-[300px] rounded-xl border border-gray-200 bg-white p-3 shadow-lg"
+      style={{ top, left }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onMouseUp={(e) => e.stopPropagation()}
+    >
+      <div className="mb-2 flex items-center gap-1.5">
+        {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((col) => (
+          <button
+            key={col}
+            type="button"
+            aria-label={`${HIGHLIGHT_COLORS[col].label}로 변경`}
+            onClick={() => onUpdate(h.id, { color: col })}
+            className={cn("size-5 rounded-full ring-1 ring-black/10", h.color === col && "ring-2 ring-gray-800 ring-offset-1")}
+            style={{ background: HIGHLIGHT_COLORS[col].dot }}
+          />
+        ))}
+        <button
+          type="button"
+          onClick={() => onDelete(h.id)}
+          className="ml-auto rounded-md px-2 py-1 text-xs text-gray-500 hover:bg-red-50 hover:text-red-600"
+        >
+          삭제
+        </button>
+        <button type="button" aria-label="닫기" onClick={onClose} className="rounded p-1 text-gray-500 hover:bg-gray-100">
+          <X className="size-3.5" />
+        </button>
+      </div>
+      <textarea
+        key={h.id}
+        autoFocus={focusNote}
+        defaultValue={h.note}
+        onBlur={(e) => e.target.value !== h.note && onUpdate(h.id, { note: e.target.value })}
+        placeholder="메모를 남겨 보세요"
+        rows={3}
+        className="w-full resize-none rounded-lg border border-gray-200 px-2.5 py-2 text-[13px] outline-none focus:border-violet-400"
+      />
+    </div>
+  );
+}
+
+/**
+ * The citation marker under the pointer ("[3]", "[2, 5–7]", "(Smith et al., 2020)"), looking at the
+ * clicked text-layer span and its neighbours because pdf.js often splits a marker across spans.
+ */
+function citationAt(x: number, y: number): { snippet: string; context: string } | null {
+  const span = document
+    .elementsFromPoint(x, y)
+    .find((el): el is HTMLElement => el instanceof HTMLElement && el.parentElement?.classList.contains("textLayer") === true);
+  if (!span) return null;
+  const sibs = Array.from(span.parentElement!.children) as HTMLElement[];
+  const i = sibs.indexOf(span);
+  const before = sibs.slice(Math.max(0, i - 2), i).map((s) => s.textContent ?? "").join("");
+  const cur = span.textContent ?? "";
+  const after = sibs.slice(i + 1, i + 3).map((s) => s.textContent ?? "").join("");
+  const text = before + cur + after;
+  const from = before.length;
+  const to = from + cur.length;
+  const groups = [...text.matchAll(/\[[\d,\s–\-]+\]|\([^()]*\b(?:19|20)\d{2}[a-z]?[^()]*\)/g)];
+  // Character under the pointer, so only a click on the marker itself counts (pdf.js puts a whole line in one span).
+  const offset = caretOffset(x, y, span);
+  const at = offset == null ? null : from + offset;
+  const hit =
+    at == null
+      ? null
+      : (groups.find((g) => g.index! <= at && at <= g.index! + g[0].length) ?? null);
+  if (!hit || hit.index! + hit[0].length <= from || hit.index! >= to + 1) return null;
+  const ctx = sibs
+    .slice(Math.max(0, i - 8), i + 8)
+    .map((s) => s.textContent ?? "")
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { snippet: hit[0], context: ctx.slice(0, 600) };
+}
+
+function caretOffset(x: number, y: number, span: HTMLElement): number | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  let node: Node | null = null;
+  let offset = 0;
+  const pos = doc.caretPositionFromPoint?.(x, y);
+  if (pos) {
+    node = pos.offsetNode;
+    offset = pos.offset;
+  } else {
+    const r = doc.caretRangeFromPoint?.(x, y);
+    if (r) {
+      node = r.startContainer;
+      offset = r.startOffset;
+    }
+  }
+  if (!node || !span.contains(node)) return null;
+  return offset;
 }

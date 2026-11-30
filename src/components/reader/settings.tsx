@@ -10,6 +10,7 @@ export interface ReaderSettings {
   claudeEffort: Effort | "";
   codexEffort: Effort | "";
   lang: string;
+  panelPosition: "right" | "bottom";
 }
 
 const DEFAULTS: ReaderSettings = {
@@ -19,6 +20,7 @@ const DEFAULTS: ReaderSettings = {
   claudeEffort: "",
   codexEffort: "",
   lang: "한국어",
+  panelPosition: "right",
 };
 const KEY = "eclipse-settings";
 

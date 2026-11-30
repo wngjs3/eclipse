@@ -1,6 +1,17 @@
 "use client";
 
-import type { AiRequest, ChatMessage, ConnectState, ExplanationEntry, PaperMeta, Provider } from "@/lib/reader/types";
+import type {
+  AiRequest,
+  ChatMessage,
+  ConnectState,
+  ExplanationEntry,
+  PaperLookup,
+  PaperMeta,
+  Provider,
+  ReferenceList,
+} from "@/lib/reader/types";
+
+export type DocKind = "highlights" | "references" | "keywords" | "tldr" | "refsummaries";
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -54,6 +65,27 @@ export const api = {
       body: JSON.stringify(body),
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  },
+  getDoc: <T>(id: string, kind: DocKind) =>
+    fetch(`/api/papers/${id}/data?kind=${kind}`, { cache: "no-store" }).then((r) => json<T | null>(r)),
+  putDoc: async (id: string, kind: DocKind, body: unknown) => {
+    const r = await fetch(`/api/papers/${id}/data?kind=${kind}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  },
+  references: (id: string, refresh = false) =>
+    fetch(`/api/papers/${id}/references${refresh ? "?refresh=1" : ""}`, { cache: "no-store" }).then((r) =>
+      json<ReferenceList>(r),
+    ),
+  lookup: (q: { arxiv?: string | null; doi?: string | null; title?: string | null }) => {
+    const sp = new URLSearchParams();
+    if (q.arxiv) sp.set("arxiv", q.arxiv);
+    if (q.doi) sp.set("doi", q.doi);
+    if (q.title) sp.set("title", q.title);
+    return fetch(`/api/lookup?${sp}`).then((r) => json<PaperLookup>(r));
   },
   connect: (fresh = false) =>
     fetch(`/api/connect${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }).then((r) => json<ConnectState>(r)),
