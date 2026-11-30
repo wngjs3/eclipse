@@ -7,6 +7,9 @@ import {
   ChevronsUpDown,
   Copy,
   Highlighter,
+  NotebookPen,
+  Eye,
+  PenLine,
   History,
   Loader2,
   MessageSquare,
@@ -26,14 +29,16 @@ import { HIGHLIGHT_COLORS } from "./highlights";
 import { Markdown } from "./Markdown";
 import { formatMathForCopy, useSettings } from "./settings";
 import type { ChatState, SummaryState } from "./usePanelState";
+import { api } from "./client-api";
 import { AUTO_STYLE, type AutoKind, type AutoPick } from "./useAutoHighlights";
 
-export type PanelTab = "summary" | "chat" | "notes" | "references" | "history";
+export type PanelTab = "summary" | "chat" | "notes" | "note" | "references" | "history";
 
 export const PANEL_TABS: { id: PanelTab; label: string; icon: typeof Sparkles }[] = [
   { id: "summary", label: "요약", icon: Sparkles },
   { id: "chat", label: "채팅", icon: MessageSquare },
   { id: "notes", label: "주석", icon: Highlighter },
+  { id: "note", label: "노트", icon: NotebookPen },
   { id: "references", label: "참고문헌", icon: BookMarked },
   { id: "history", label: "기록", icon: History },
 ];
@@ -162,6 +167,7 @@ export function SidePanel(props: Props) {
         {tab === "summary" && <SummaryTab {...props} />}
         {tab === "chat" && <ChatTab {...props} />}
         {tab === "notes" && <NotesTab {...props} />}
+        {tab === "note" && <NoteTab {...props} />}
         {tab === "references" && <ReferencesTab {...props} />}
         {tab === "history" && <HistoryTab {...props} />}
       </div>
@@ -526,6 +532,113 @@ function NotesTab(props: Props) {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// ---------- note tab: a free-form Markdown note per paper ----------
+
+function NoteTab({ paperId, highlights, page }: Props) {
+  const [text, setText] = useState<string | null>(null);
+  const [preview, setPreview] = useState(false);
+  const [saved, setSaved] = useState<"idle" | "saving" | "saved">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const area = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    api
+      .getDoc<{ text: string }>(paperId, "note")
+      .then((d) => setText(d?.text ?? ""))
+      .catch(() => setText(""));
+  }, [paperId]);
+
+  const save = (v: string) => {
+    setText(v);
+    setSaved("saving");
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      void api
+        .putDoc(paperId, "note", { text: v, updatedAt: new Date().toISOString() })
+        .then(() => setSaved("saved"))
+        .catch(() => setSaved("idle"));
+    }, 600);
+  };
+
+  const insert = (snippet: string) => {
+    const el = area.current;
+    const cur = text ?? "";
+    const at = el ? el.selectionStart : cur.length;
+    const next = cur.slice(0, at) + snippet + cur.slice(at);
+    save(next);
+    requestAnimationFrame(() => {
+      if (el) {
+        el.focus();
+        el.selectionStart = el.selectionEnd = at + snippet.length;
+      }
+    });
+  };
+
+  if (text === null)
+    return (
+      <p className="flex items-center gap-2 p-5 text-sm text-gray-500">
+        <Loader2 className="size-4 animate-spin" /> 불러오는 중…
+      </p>
+    );
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-1 border-b border-gray-100 px-3 py-2 text-xs text-gray-500">
+        <button
+          type="button"
+          onClick={() => setPreview((v) => !v)}
+          className="flex items-center gap-1 rounded-md px-2 py-1 hover:bg-gray-100"
+        >
+          {preview ? <PenLine className="size-3.5" /> : <Eye className="size-3.5" />} {preview ? "편집" : "미리보기"}
+        </button>
+        <button type="button" onClick={() => insert(`\n(p.${page}) `)} className="rounded-md px-2 py-1 hover:bg-gray-100" disabled={preview}>
+          현재 쪽 표시
+        </button>
+        <button
+          type="button"
+          disabled={preview || highlights.length === 0}
+          onClick={() =>
+            insert(
+              "\n" +
+                [...highlights]
+                  .sort((a, b) => a.page - b.page)
+                  .map((h) => `> ${h.text} (p.${h.page})${h.note ? `\n\n${h.note}` : ""}`)
+                  .join("\n\n") +
+                "\n",
+            )
+          }
+          className="rounded-md px-2 py-1 hover:bg-gray-100 disabled:opacity-40"
+        >
+          주석 가져오기
+        </button>
+        <span className="ml-auto text-gray-400">{saved === "saving" ? "저장 중…" : saved === "saved" ? "저장됨" : ""}</span>
+        <button
+          type="button"
+          title="복사"
+          aria-label="노트 복사"
+          onClick={() => void navigator.clipboard.writeText(text)}
+          className="rounded p-1 hover:bg-gray-100"
+        >
+          <Copy className="size-3.5" />
+        </button>
+      </div>
+      {preview ? (
+        <div className="answer min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm leading-6">
+          {text.trim() ? <Markdown>{text}</Markdown> : <p className="text-gray-400">아직 노트가 비어 있어요.</p>}
+        </div>
+      ) : (
+        <textarea
+          ref={area}
+          value={text}
+          onChange={(e) => save(e.target.value)}
+          placeholder={"이 논문에 대한 생각을 자유롭게 적어 보세요. Markdown과 $수식$을 쓸 수 있어요.\n\n예) ## 핵심 아이디어\n- …"}
+          className="min-h-0 flex-1 resize-none bg-transparent px-5 py-4 font-mono text-[13px] leading-6 outline-none"
+          aria-label="논문 노트"
+        />
+      )}
     </div>
   );
 }

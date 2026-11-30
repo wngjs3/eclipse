@@ -87,6 +87,13 @@ export const api = {
     if (q.title) sp.set("title", q.title);
     return fetch(`/api/lookup?${sp}`).then((r) => json<PaperLookup>(r));
   },
+  folders: () => fetch("/api/folders", { cache: "no-store" }).then((r) => json<string[]>(r)),
+  folderAction: (action: "create" | "rename" | "delete", path: string, to?: string) =>
+    fetch("/api/folders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, path, to }),
+    }).then((r) => json<string[]>(r)),
   connect: (fresh = false) =>
     fetch(`/api/connect${fresh ? "?fresh=1" : ""}`, { cache: "no-store" }).then((r) => json<ConnectState>(r)),
   connectAction: (provider: Provider, action: "login" | "login-device" | "code" | "cancel" | "logout", code?: string) =>

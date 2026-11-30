@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { assertLocal } from "@/lib/reader/local-only";
-import { assertId, deletePaper, getPaper, updatePaper } from "@/lib/reader/storage";
+import { assertId, cleanFolder, deletePaper, getPaper, updatePaper } from "@/lib/reader/storage";
 import type { PaperMeta } from "@/lib/reader/types";
 
 export const runtime = "nodejs";
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/papers/[
   return paper ? Response.json(paper) : Response.json({ error: "not found" }, { status: 404 });
 }
 
-const EDITABLE: (keyof PaperMeta)[] = ["title", "lastPage", "lastOpenedAt", "pages"];
+const EDITABLE: (keyof PaperMeta)[] = ["title", "lastPage", "lastOpenedAt", "pages", "folder", "tags", "favorite", "authors", "year"];
 
 export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/papers/[id]">) {
   const denied = assertLocal(request);
@@ -31,6 +31,14 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/papers
     const patch: Partial<PaperMeta> = {};
     for (const k of EDITABLE) if (k in body) Object.assign(patch, { [k]: body[k] });
     if (typeof patch.title === "string") patch.title = patch.title.trim().slice(0, 300) || "Untitled";
+    if ("folder" in patch) patch.folder = cleanFolder(patch.folder);
+    if ("tags" in patch)
+      patch.tags = Array.isArray(patch.tags)
+        ? [...new Set(patch.tags.map((t) => String(t).trim().slice(0, 40)).filter(Boolean))].slice(0, 30)
+        : [];
+    if ("favorite" in patch) patch.favorite = !!patch.favorite;
+    if ("authors" in patch) patch.authors = String(patch.authors ?? "").slice(0, 500);
+    if ("year" in patch) patch.year = Number.isInteger(patch.year) ? patch.year : null;
     const paper = await updatePaper(id, patch);
     return paper ? Response.json(paper) : Response.json({ error: "not found" }, { status: 404 });
   } catch (e) {

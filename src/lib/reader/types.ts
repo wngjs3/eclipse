@@ -27,6 +27,12 @@ export interface PaperMeta {
   lastOpenedAt: string | null;
   lastPage: number;
   hasText: boolean;
+  /** Library organisation (all optional for papers saved by older versions). */
+  folder?: string | null; // "Parent/Child" path
+  tags?: string[];
+  favorite?: boolean;
+  authors?: string;
+  year?: number | null;
 }
 
 export interface ChatMessage {

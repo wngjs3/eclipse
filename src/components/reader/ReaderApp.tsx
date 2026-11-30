@@ -192,10 +192,12 @@ function Reader({ id }: { id: string }) {
           }
           if (cancelled) return;
           await api.putData(id, "text", texts);
-          const info = (await doc.getMetadata().catch(() => null))?.info as { Title?: string } | undefined;
+          const info = (await doc.getMetadata().catch(() => null))?.info as { Title?: string; Author?: string } | undefined;
           const pdfTitle = info?.Title?.trim();
           const patch: Partial<PaperMeta> = { pages: doc.numPages };
-          if (pdfTitle && pdfTitle.length > 5 && !/^(untitled|microsoft word)/i.test(pdfTitle)) patch.title = pdfTitle;
+          if (pdfTitle && pdfTitle.length > 5 && !/^(untitled|microsoft word|\(?anonymous\)?$)/i.test(pdfTitle)) patch.title = pdfTitle;
+          const pdfAuthor = info?.Author?.trim();
+          if (pdfAuthor && pdfAuthor.length > 2 && !/anonymous|unknown/i.test(pdfAuthor)) patch.authors = pdfAuthor.slice(0, 300);
           const updated = await api.updatePaper(id, patch).catch(() => null);
           if (updated && !cancelled) setPaper(updated);
           if (texts.every((t) => !t)) setError("이 PDF에서 텍스트를 찾지 못했어요(스캔본일 수 있음). 그림 설명 기능만 사용할 수 있어요.");
@@ -489,6 +491,23 @@ function Reader({ id }: { id: string }) {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- redraw on search/scale changes, not on every scroll
   }, [search.open, search.query, search.cur, search.counts, scale]);
+
+  // Fill in authors / year once (PDF metadata is often empty, so ask the scholar lookup).
+  const lookedUp = useRef(false);
+  useEffect(() => {
+    if (!paper || !textReady || lookedUp.current || paper.authors !== undefined) return;
+    lookedUp.current = true;
+    const arxiv = /(\d{4}\.\d{4,5})/.exec(paper.source ?? "")?.[1] ?? null;
+    void api
+      .lookup({ arxiv, title: arxiv ? null : paper.title })
+      .then((l) => {
+        const names = l.found ? l.authors : [];
+        const authors = names.length > 3 ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명` : names.join(", ");
+        return api.updatePaper(id, { authors, year: l.found ? l.year : null });
+      })
+      .then(setPaper)
+      .catch(() => undefined);
+  }, [paper, textReady, id]);
 
   // AI auto highlight: ask for the current and next page whenever the reader moves.
   useEffect(() => {

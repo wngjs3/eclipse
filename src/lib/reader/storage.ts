@@ -155,6 +155,58 @@ export const readTranslations = (id: string) =>
 export const saveTranslations = (id: string, t: Record<string, string>) =>
   writeJson(path.join(paperDir(id), "translations.json"), t);
 
+// ---------- library folders ----------
+
+/** Normalises a folder path ("A / B/" → "A/B"); null for the library root. */
+export function cleanFolder(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const parts = v
+    .split("/")
+    .map((s) => s.trim().replace(/[\u0000-\u001f]/g, "").slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 6);
+  return parts.length ? parts.join("/") : null;
+}
+
+const foldersFile = () => path.join(LIBRARY_ROOT, "folders.json");
+
+export async function listFolders(): Promise<string[]> {
+  const saved = await readJson<string[]>(foldersFile(), []);
+  const used = (await readJson<PaperMeta[]>(libraryFile(), [])).map((p) => p.folder).filter((f): f is string => !!f);
+  const all = new Set<string>();
+  for (const f of [...saved, ...used]) {
+    const parts = f.split("/");
+    for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join("/"));
+  }
+  return [...all].sort((a, b) => a.localeCompare(b));
+}
+
+const within = (f: string | null | undefined, root: string) => !!f && (f === root || f.startsWith(`${root}/`));
+
+/** create / rename (also moves papers and subfolders) / delete (papers go to the parent folder). */
+export async function changeFolder(action: "create" | "rename" | "delete", from: string, to?: string | null): Promise<string[]> {
+  return withLibraryLock(async () => {
+    const folders = await listFolders();
+    const papers = await readJson<PaperMeta[]>(libraryFile(), []);
+    let next = folders;
+    if (action === "create") {
+      next = [...folders, from];
+    } else if (action === "rename" && to) {
+      if (within(to, from)) throw new Error("cannot move a folder into itself");
+      const swap = (f: string) => (within(f, from) ? to + f.slice(from.length) : f);
+      next = folders.map(swap);
+      for (const p of papers) if (within(p.folder, from)) p.folder = swap(p.folder!);
+    } else if (action === "delete") {
+      const parent = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : null;
+      next = folders.filter((f) => !within(f, from));
+      for (const p of papers) if (within(p.folder, from)) p.folder = parent;
+    }
+    await writeJson(foldersFile(), [...new Set(next)]);
+    await writeJson(libraryFile(), papers);
+    return listFolders();
+  });
+}
+
 /** Small per-paper JSON documents (highlights, references, keywords, tl;dr, …). */
 export const PAPER_DOCS = ["highlights", "references", "keywords", "tldr", "refsummaries", "autohl", "note", "drawings"] as const;
 export type PaperDoc = (typeof PAPER_DOCS)[number];
