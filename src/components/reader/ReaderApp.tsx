@@ -15,6 +15,9 @@ import {
   ScanSearch,
   Sparkles,
   StickyNote,
+  PanelLeft,
+  Search as SearchIcon,
+  Keyboard,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -31,13 +34,19 @@ import { EclipseMark } from "./EclipseLogo";
 import { api, streamAi } from "./client-api";
 import { PdfPage, type PageSize, type Rect } from "./PdfPage";
 import { ProviderControls } from "./ProviderControls";
-import { engineFor, SettingsProvider, themeProps, useSettings } from "./settings";
+import { engineFor, SettingsProvider, themeProps, translationEngineFor, useSettings } from "./settings";
 import { PageSideTab, TranslationPane, usePageTranslations } from "./PageTranslation";
+import { findSentence, indexOfPosition, locateSegments, pageIndex, parseAligned, rectsFor } from "./alignment";
 import { PANEL_TABS, SidePanel, type PanelTab } from "./SidePanel";
 import { useChat, useSummary } from "./usePanelState";
+import { useZoomGestures } from "./useZoomGestures";
+import { ShortcutHelp } from "./ShortcutHelp";
+import { LeftSidebar } from "./LeftSidebar";
+import { countMatches, SearchBar } from "./SearchBar";
 import "./reader.css";
 
-const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
+const ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 const PAGE_GAP = 16;
 
 export function ReaderApp({ id }: { id: string }) {
@@ -91,6 +100,12 @@ function Reader({ id }: { id: string }) {
   const [history, setHistory] = useState<ExplanationEntry[]>([]);
   const [chatSeed, setChatSeed] = useState<string | null>(null);
   const [translateMode, setTranslateMode] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [leftOpen, setLeftOpen] = useState(false);
+  const [search, setSearch] = useState<{ open: boolean; query: string; counts: number[]; cur: number }>({ open: false, query: "", counts: [], cur: 0 });
+  const [searchRects, setSearchRects] = useState<Map<number, { rects: Highlight["rects"]; active: boolean }[]>>(new Map());
+  const pageTextsRef = useRef<string[] | null>(null);
+  const [sync, setSync] = useState<{ page: number; idx: number; rects: Highlight["rects"]; pinned: boolean } | null>(null);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [hlPopover, setHlPopover] = useState<HighlightPopover | null>(null);
   const [references, setReferences] = useState<ReferenceList | null>(null);
@@ -292,6 +307,126 @@ function Reader({ id }: { id: string }) {
     const fit = (twoColumns ? avail / 2 : avail) / sizes[0].width;
     return Math.round(Math.max(0.5, Math.min(2, fit)) * 100) / 100;
   };
+  // ---- linking translated sentences ↔ source sentences ----
+  const segsOf = (p: number) => parseAligned(tr.live[p] ?? tr.saved[p]);
+  const linkFromTranslation = (p: number, idx: number | null, pin: boolean) => {
+    if (idx === null) {
+      setSync((cur) => (cur?.pinned ? cur : null));
+      return;
+    }
+    const el = pageEls.current.get(p);
+    const segs = segsOf(p);
+    const index = el ? pageIndex(el) : null;
+    if (!el || !segs || !index) return;
+    const range = locateSegments(index, segs)[idx];
+    setSync({ page: p, idx, pinned: pin, rects: range ? rectsFor(el, index, range) : [] });
+  };
+  /** Source text position → its translated sentence (highlight both, scroll the translation to it). */
+  const linkFromSource = (pageEl: HTMLElement, node: Node, offset: number) => {
+    const p = Number(pageEl.dataset.page);
+    const segs = segsOf(p);
+    const index = pageIndex(pageEl);
+    if (!segs || !index) return false;
+    const at = indexOfPosition(index, node, offset);
+    if (at === null) return false;
+    const located = locateSegments(index, segs);
+    const idx = located.findIndex((r) => r && at >= r[0] && at < r[1]);
+    if (idx < 0) return false;
+    setSync({ page: p, idx, pinned: true, rects: rectsFor(pageEl, index, located[idx]!) });
+    const sc = document.querySelector<HTMLElement>(`[data-tr-scroll="${p}"]`);
+    const span = sc?.querySelector<HTMLElement>(`[data-seg="${idx}"]`);
+    if (sc && span) sc.scrollTo({ top: Math.max(0, span.offsetTop - sc.clientHeight / 3), behavior: "smooth" });
+    return true;
+  };
+
+  // Auto translate: pages near the viewport get translated as you scroll (translation mode, "자동" on).
+  useEffect(() => {
+    if (!translateMode || !settings.autoTranslate || !textReady) return;
+    const slots = Math.max(1, settings.translateConcurrency) - tr.busy.size;
+    if (slots <= 0) return;
+    const todo = [...visible].sort((a, b) => Math.abs(a - page) - Math.abs(b - page)).filter((p) => !tr.saved[p] && !tr.busy.has(p) && !tr.errors[p]).slice(0, slots);
+    if (!todo.length) return;
+    const t = setTimeout(() => todo.forEach((p) => void tr.translate(p)), 0);
+    return () => clearTimeout(t);
+  }, [translateMode, settings.autoTranslate, settings.translateConcurrency, textReady, visible, page, tr]);
+
+  // ---- in-document search ----
+  const searchTotal = search.counts.reduce((a, b) => a + b, 0);
+  /** Global match index → [page, nth on that page]. */
+  const matchAt = (g: number): [number, number] | null => {
+    let left = g;
+    for (let i = 0; i < search.counts.length; i++) {
+      if (left < search.counts[i]) return [i + 1, left];
+      left -= search.counts[i];
+    }
+    return null;
+  };
+  const runSearch = async (query: string) => {
+    if (!pageTextsRef.current) pageTextsRef.current = await api.getData.text(id).catch(() => []);
+    const counts = countMatches(pageTextsRef.current ?? [], query);
+    // Start from the first match at or after the current page.
+    let cur = 0;
+    for (let p = 1, acc = 0; p <= counts.length; acc += counts[p - 1], p++) {
+      if (p >= page && counts[p - 1] > 0) {
+        cur = acc;
+        break;
+      }
+    }
+    setSearch((s) => ({ ...s, query, counts, cur }));
+    const first = counts.findIndex((c, i) => c > 0 && i + 1 >= page);
+    if (first >= 0) jump(first + 1);
+  };
+  const stepSearch = (dir: 1 | -1) => {
+    if (!searchTotal) return;
+    const cur = (search.cur + dir + searchTotal) % searchTotal;
+    setSearch((s) => ({ ...s, cur }));
+    const at = matchAt(cur);
+    if (at && at[0] !== page) jump(at[0]);
+  };
+  // Draw match boxes on rendered pages; scroll the active one into view.
+  useEffect(() => {
+    if (!search.open || search.query.trim().length < 2) {
+      const t = setTimeout(() => setSearchRects(new Map()), 0);
+      return () => clearTimeout(t);
+    }
+    const q = search.query;
+    const active = matchAt(search.cur);
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const draw = () => {
+      const next = new Map<number, { rects: Highlight["rects"]; active: boolean }[]>();
+      let missing = false;
+      for (const p of visible) {
+        if (!search.counts[p - 1]) continue;
+        const el = pageEls.current.get(p);
+        const index = el ? pageIndex(el) : null;
+        if (!el || !index) {
+          missing = true;
+          continue;
+        }
+        const list: { rects: Highlight["rects"]; active: boolean }[] = [];
+        let from = 0;
+        for (let n = 0; n < search.counts[p - 1]; n++) {
+          const r = findSentence(index, q, from);
+          if (!r || r[0] < from) break;
+          list.push({ rects: rectsFor(el, index, r), active: !!active && active[0] === p && active[1] === n });
+          from = r[1];
+        }
+        next.set(p, list);
+      }
+      setSearchRects(next);
+      const hit = active && next.get(active[0])?.[active[1]];
+      const el = active && pageEls.current.get(active[0]);
+      if (hit && el && scrollRef.current && hit.rects[0]) {
+        const y = el.offsetTop + hit.rects[0].y * el.offsetHeight - scrollRef.current.clientHeight / 3;
+        scrollRef.current.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+      } else if ((missing || !hit) && tries++ < 6) timer = setTimeout(draw, 350);
+    };
+    timer = setTimeout(draw, 120);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- redraw on search/scale changes, not on every scroll
+  }, [search.open, search.query, search.cur, search.counts, scale]);
+
   const scaleBeforeTranslate = useRef<number | null>(null);
   const toggleTranslateMode = (on: boolean, translatePage?: number) => {
     const current = page;
@@ -316,6 +451,22 @@ function Reader({ id }: { id: string }) {
     setPopup(null);
     requestAnimationFrame(() => jump(current, false));
   };
+  const fitPage = () => {
+    if (!scrollRef.current || sizes.length === 0) return scale;
+    const fit = (scrollRef.current.clientHeight - PAGE_GAP * 2) / sizes[0].height;
+    return Math.round(Math.max(0.4, Math.min(4, fit)) * 100) / 100;
+  };
+  useZoomGestures(
+    scrollRef,
+    contentRef,
+    scale,
+    (n) => {
+      setScale(n);
+      setCards([]);
+      setPopup(null);
+    },
+    !!pdf,
+  );
   const zoomStep = (dir: 1 | -1) => {
     const i = ZOOMS.findIndex((z) => z >= scale - 0.001);
     const idx = dir > 0 ? (ZOOMS[i] > scale + 0.001 ? i : i + 1) : i - 1;
@@ -338,6 +489,11 @@ function Reader({ id }: { id: string }) {
         if (target.closest("[data-popup],[data-popover]")) return;
         const pageEl = target.closest<HTMLElement>(".reader-page");
         if (!pageEl) return;
+        if (translateMode) {
+          const pos = caretPosition(clientX, clientY);
+          if (pos && linkFromSource(pageEl, pos.node, pos.offset)) return;
+          setSync(null);
+        }
         const pb = pageEl.getBoundingClientRect();
         const pageNo = Number(pageEl.dataset.page);
         const hit = highlightAt(highlightsRef.current, pageNo, (clientX - pb.left) / pb.width, (clientY - pb.top) / pb.height);
@@ -366,6 +522,7 @@ function Reader({ id }: { id: string }) {
       const pageEl = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".reader-page");
       if (!pageEl) return setPopup(null);
       const r = range.getBoundingClientRect();
+      if (translateMode) linkFromSource(pageEl, range.startContainer, range.startOffset);
       setCitePopover(null);
       setHlPopover(null);
       setPopup({
@@ -380,6 +537,7 @@ function Reader({ id }: { id: string }) {
 
   const addHighlight = (color: HighlightColor, withNote = false) => {
     if (!popup) return;
+    if (settings.lastHighlightColor !== color) update({ lastHighlightColor: color });
     const created: Highlight[] = popup.ranges
       .filter((pr) => pr.rects.length)
       .map((pr) => ({
@@ -418,7 +576,7 @@ function Reader({ id }: { id: string }) {
     try {
       const full = await streamAi(
         {
-          ...engineFor(settings),
+          ...(kind === "translate" ? translationEngineFor(settings) : engineFor(settings)),
           task: kind === "figure" ? "figure" : kind,
           paperId: id,
           page: pageNo,
@@ -492,6 +650,15 @@ function Reader({ id }: { id: string }) {
     <div {...themeProps(settings)} className="reader-root flex h-dvh flex-col bg-[#eef0f3]">
       {/* Toolbar */}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-gray-200 bg-white px-3">
+        <button
+          type="button"
+          aria-label={leftOpen ? "목차·썸네일 닫기" : "목차·썸네일 열기"}
+          title="목차·썸네일"
+          onClick={() => setLeftOpen((v) => !v)}
+          className={cn("rounded-lg p-1.5 hover:bg-gray-100", leftOpen ? "text-violet-700" : "text-gray-500")}
+        >
+          <PanelLeft className="size-4" />
+        </button>
         <Link href="/" className="flex items-center gap-2 rounded-lg px-2 py-1 text-gray-700 hover:bg-gray-100" title="라이브러리로">
           <EclipseMark className="size-5" />
           <Library className="size-4 md:hidden" />
@@ -506,7 +673,12 @@ function Reader({ id }: { id: string }) {
           <button type="button" aria-label="축소" onClick={() => zoomStep(-1)} className="rounded p-1 hover:bg-gray-100">
             <Minus className="size-3.5" />
           </button>
-          <span className="w-11 text-center tabular-nums">{Math.round(scale * 100)}%</span>
+          <ZoomMenu
+            scale={scale}
+            onPick={(z) => zoomTo(z)}
+            onFitWidth={() => zoomTo(fitScale(translateMode))}
+            onFitPage={() => zoomTo(fitPage())}
+          />
           <button type="button" aria-label="확대" onClick={() => zoomStep(1)} className="rounded p-1 hover:bg-gray-100">
             <Plus className="size-3.5" />
           </button>
@@ -536,6 +708,24 @@ function Reader({ id }: { id: string }) {
           </button>
         </form>
 
+        <button
+          type="button"
+          title="본문 검색 (Ctrl/⌘ F)"
+          aria-label="본문 검색"
+          onClick={() => setSearch((s) => ({ ...s, open: !s.open }))}
+          className={cn("rounded-lg p-1.5 hover:bg-gray-100", search.open ? "text-violet-700" : "text-gray-500")}
+        >
+          <SearchIcon className="size-4" />
+        </button>
+        <button
+          type="button"
+          title="단축키 (?)"
+          aria-label="단축키"
+          onClick={() => setShowHelp(true)}
+          className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 max-lg:hidden"
+        >
+          <Keyboard className="size-4" />
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -578,7 +768,23 @@ function Reader({ id }: { id: string }) {
 
       <div className={cn("flex min-h-0 flex-1", settings.panelPosition === "bottom" && panelOpen && "flex-col")}>
         {/* Pages */}
-        <div ref={scrollRef} onScroll={onScroll} className={cn("relative min-w-0 flex-1 overflow-auto", capture && "reader-capture")}>
+        <div className="flex min-h-0 min-w-0 flex-1">
+        {leftOpen && pdf && <LeftSidebar pdf={pdf} page={page} onJump={(n) => jump(n)} onClose={() => setLeftOpen(false)} />}
+        {search.open && (
+          <SearchBar
+            query={search.query}
+            onQuery={(q) => {
+              setSearch((s) => ({ ...s, query: q }));
+              void runSearch(q);
+            }}
+            total={searchTotal}
+            current={search.cur}
+            onPrev={() => stepSearch(-1)}
+            onNext={() => stepSearch(1)}
+            onClose={() => setSearch((s) => ({ ...s, open: false }))}
+          />
+        )}
+        <div ref={scrollRef} onScroll={onScroll} className={cn("relative min-w-0 flex-1 overflow-auto touch-pan-x touch-pan-y", capture && "reader-capture")}>
           {capture && (
             <div className="sticky top-3 z-20 mx-auto w-fit rounded-full bg-gray-900/85 px-4 py-1.5 text-xs text-white">
               그림·표·수식 영역을 드래그하세요 · Esc로 취소
@@ -597,6 +803,23 @@ function Reader({ id }: { id: string }) {
               className="relative mx-auto flex min-w-fit flex-col items-center px-6"
               style={{ minHeight: totalHeight, paddingTop: PAGE_GAP, gap: PAGE_GAP, paddingBottom: PAGE_GAP }}
               onMouseUp={onMouseUp}
+              onContextMenu={(e) => {
+                // Right-click on selected text: show Eclipse's actions instead of the browser menu.
+                const sel = window.getSelection();
+                const text = sel?.toString().trim() ?? "";
+                if (!sel || sel.rangeCount === 0 || text.length < 2 || !contentRef.current) return;
+                const pageEl = (e.target as HTMLElement).closest<HTMLElement>(".reader-page");
+                if (!pageEl) return;
+                e.preventDefault();
+                const cr = contentRef.current.getBoundingClientRect();
+                setPopup({
+                  text: text.replace(/\s+/g, " ").slice(0, 4000),
+                  page: Number(pageEl.dataset.page),
+                  top: e.clientY - cr.top - 48,
+                  left: Math.max(8, Math.min(cr.width - 430, e.clientX - cr.left - 40)),
+                  ranges: rectsFromRange(sel.getRangeAt(0), pageEls.current),
+                });
+              }}
               onMouseDown={(e) => {
                 if (!(e.target as HTMLElement).closest("[data-popup]")) setPopup(null);
               }}
@@ -613,6 +836,8 @@ function Reader({ id }: { id: string }) {
                   captureMode={capture}
                   highlights={highlightsByPage.get(i + 1) ?? NO_HIGHLIGHTS}
                   activeHighlight={hlPopover?.id ?? null}
+                  syncRects={translateMode && sync?.page === i + 1 ? sync.rects : undefined}
+                  searchRects={searchRects.get(i + 1)}
                   onCapture={onCapture}
                   registerEl={registerEl}
                   aside={
@@ -644,6 +869,11 @@ function Reader({ id }: { id: string }) {
                     onStopAll={tr.stopAll}
                     onFontSize={(n) => update(settings.separateTranslationSize ? { translationFontSize: n } : { fontSize: n })}
                     onClose={() => toggleTranslateMode(false)}
+                    autoTranslate={settings.autoTranslate}
+                    onAutoTranslate={(on) => update({ autoTranslate: on })}
+                    activeSeg={sync?.page === i + 1 ? sync.idx : null}
+                    onSegHover={(idx) => linkFromTranslation(i + 1, idx, false)}
+                    onSegClick={(idx) => linkFromTranslation(i + 1, idx, true)}
                   />
                 )}
                 </div>
@@ -750,6 +980,8 @@ function Reader({ id }: { id: string }) {
           )}
         </div>
 
+        </div>
+
         {/* Right panel or its icon rail */}
         {panelOpen ? (
           <SidePanel
@@ -796,9 +1028,36 @@ function Reader({ id }: { id: string }) {
           </nav>
         )}
       </div>
+      <ShortcutKeys
+        onKey={(e) => {
+          const mod = e.ctrlKey || e.metaKey;
+          const k = e.key;
+          if (mod && (k === "=" || k === "+")) return zoomStep(1), true;
+          if (mod && k === "-") return zoomStep(-1), true;
+          if (mod && k === "0") return zoomTo(fitScale(translateMode)), true;
+          if (mod && (k === "f" || k === "F")) return setSearch((s) => ({ ...s, open: true })), true;
+          if (mod) return false;
+          if (k === "?") return setShowHelp(true), true;
+          if (popup) {
+            const colors: HighlightColor[] = ["yellow", "green", "blue", "pink", "purple"];
+            if (/^[1-5]$/.test(k)) return addHighlight(colors[Number(k) - 1]), true;
+            if (k === "h" || k === "H") return addHighlight(settings.lastHighlightColor), true;
+            if (k === "t" || k === "T") return actOnSelection("translate"), true;
+            if (k === "e" || k === "E") return actOnSelection("explain"), true;
+            if (k === "m" || k === "M") return addHighlight(settings.lastHighlightColor, true), true;
+          }
+          if (k === "ArrowRight" || k === "ArrowDown" && e.shiftKey) return jump(Math.min(numPages, page + 1)), true;
+          if (k === "ArrowLeft" || k === "ArrowUp" && e.shiftKey) return jump(Math.max(1, page - 1)), true;
+          if (k === "Home" && e.shiftKey) return jump(1), true;
+          if (k === "End" && e.shiftKey) return jump(numPages), true;
+          return false;
+        }}
+      />
+      {showHelp && <ShortcutHelp onClose={() => setShowHelp(false)} />}
       <EscapeHandler
         onEscape={() => {
           if (capture) return setCapture(false);
+          if (search.open) return setSearch((s) => ({ ...s, open: false }));
           setPopup(null);
           setCitePopover(null);
           setHlPopover(null);
@@ -953,4 +1212,82 @@ function caretOffset(x: number, y: number, span: HTMLElement): number | null {
   }
   if (!node || !span.contains(node)) return null;
   return offset;
+}
+
+function caretPosition(x: number, y: number): { node: Node; offset: number } | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  const pos = doc.caretPositionFromPoint?.(x, y);
+  if (pos) return { node: pos.offsetNode, offset: pos.offset };
+  const r = doc.caretRangeFromPoint?.(x, y);
+  return r ? { node: r.startContainer, offset: r.startOffset } : null;
+}
+
+/** Global reader shortcuts (ignored while typing in a field). `onKey` returns true when handled. */
+function ShortcutKeys({ onKey }: { onKey: (e: KeyboardEvent) => boolean }) {
+  const ref = useRef(onKey);
+  useEffect(() => {
+    ref.current = onKey;
+  });
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.closest("input, textarea, select, [contenteditable=true]") || e.isComposing)) return;
+      if (ref.current(e)) e.preventDefault();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+  return null;
+}
+
+function ZoomMenu({ scale, onPick, onFitWidth, onFitPage }: { scale: number; onPick: (z: number) => void; onFitWidth: () => void; onFitPage: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="w-12 rounded py-0.5 text-center tabular-nums hover:bg-gray-100" title="확대 비율">
+        {Math.round(scale * 100)}%
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="absolute top-full left-1/2 z-50 mt-2 w-40 -translate-x-1/2 rounded-xl border border-gray-200 bg-white p-1 text-xs shadow-lg">
+            {[
+              ["너비에 맞춤", onFitWidth],
+              ["페이지에 맞춤", onFitPage],
+            ].map(([label, fn]) => (
+              <button
+                key={label as string}
+                type="button"
+                onClick={() => {
+                  (fn as () => void)();
+                  setOpen(false);
+                }}
+                className="block w-full rounded-lg px-3 py-1.5 text-left hover:bg-gray-100"
+              >
+                {label as string}
+              </button>
+            ))}
+            <div className="my-1 h-px bg-gray-100" />
+            {ZOOM_PRESETS.map((z) => (
+              <button
+                key={z}
+                type="button"
+                onClick={() => {
+                  onPick(z);
+                  setOpen(false);
+                }}
+                className={cn("block w-full rounded-lg px-3 py-1.5 text-left tabular-nums hover:bg-gray-100", Math.abs(z - scale) < 0.005 && "font-semibold text-violet-700")}
+              >
+                {Math.round(z * 100)}%
+              </button>
+            ))}
+            <p className="px-3 pt-1 pb-1.5 text-[10px] leading-4 text-gray-400">두 손가락 핀치 · Ctrl/⌘ + 휠 · Ctrl/⌘ +/−/0</p>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }

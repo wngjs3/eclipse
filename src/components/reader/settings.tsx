@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import type { Effort, Provider } from "@/lib/reader/types";
+import type { Effort, HighlightColor, Provider } from "@/lib/reader/types";
 
 export interface ReaderSettings {
   provider: Provider;
@@ -11,8 +11,17 @@ export interface ReaderSettings {
   codexEffort: Effort | "";
   lang: string;
   panelPosition: "right" | "bottom";
+  panelWidth: number; // px, when on the right
+  panelHeight: number; // px, when at the bottom
   theme: "light" | "dark";
   fontSize: number; // AI answers, summaries, chat
+  translateConcurrency: number; // pages translated at the same time (1–8)
+  autoTranslate: boolean; // translate pages automatically as they come into view (translation mode)
+  lastHighlightColor: HighlightColor;
+  /** Separate engine for translation; provider "" = same as the main AI model. */
+  translateProvider: Provider | "";
+  translateModel: string; // "" = newest for that provider
+  translateEffort: Effort | "";
   separateTranslationSize: boolean;
   translationFontSize: number;
   mathCopy: "bracket" | "dollar" | "none";
@@ -37,8 +46,16 @@ const DEFAULTS: ReaderSettings = {
   codexEffort: "",
   lang: "한국어",
   panelPosition: "right",
+  panelWidth: 420,
+  panelHeight: 380,
   theme: "light",
   fontSize: 15,
+  translateConcurrency: 8,
+  autoTranslate: false,
+  lastHighlightColor: "yellow",
+  translateProvider: "",
+  translateModel: "",
+  translateEffort: "",
   separateTranslationSize: true,
   translationFontSize: 16,
   mathCopy: "dollar",
@@ -96,6 +113,18 @@ export function engineFor(s: ReaderSettings): {
   const effort = (s.provider === "claude" ? s.claudeEffort : s.codexEffort) || undefined;
   const custom = Object.fromEntries(Object.entries(s.prompts).filter(([, v]) => v.trim())) as ReaderSettings["prompts"];
   return { provider: s.provider, model, effort, custom: Object.keys(custom).length ? custom : undefined };
+}
+
+/** Engine for page / selection translation: the separate translation model if one is set. */
+export function translationEngineFor(s: ReaderSettings): ReturnType<typeof engineFor> {
+  const base = engineFor(s);
+  if (!s.translateProvider) return base;
+  return {
+    ...base,
+    provider: s.translateProvider,
+    model: s.translateModel.trim() || undefined,
+    effort: s.translateEffort || undefined,
+  };
 }
 
 /** Theme + font-size attributes for an Eclipse root element. */

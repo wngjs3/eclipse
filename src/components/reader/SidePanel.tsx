@@ -65,13 +65,65 @@ interface Props {
 export function SidePanel(props: Props) {
   const { tab, onTab, position, onTogglePosition } = props;
   const bottom = position === "bottom";
+  const { settings, update } = useSettings();
+  const [size, setSize] = useState<number | null>(null); // live size while dragging
+  const current = size ?? (bottom ? settings.panelHeight : settings.panelWidth);
+
+  /** Drag the panel's inner edge to resize it (width on the right, height at the bottom). */
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const start = bottom ? e.clientY : e.clientX;
+    const base = current;
+    const max = bottom ? window.innerHeight * 0.8 : Math.min(1000, window.innerWidth * 0.7);
+    const min = bottom ? 160 : 300;
+    let last = base;
+    const move = (ev: PointerEvent) => {
+      const delta = start - (bottom ? ev.clientY : ev.clientX);
+      last = Math.round(Math.max(min, Math.min(max, base + delta)));
+      setSize(last);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      update(bottom ? { panelHeight: last } : { panelWidth: last });
+      setSize(null);
+    };
+    document.body.style.cursor = bottom ? "row-resize" : "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
   return (
     <aside
       className={cn(
-        "flex shrink-0 flex-col bg-white",
-        bottom ? "h-[44vh] w-full border-t border-gray-200" : "h-full w-[420px] border-l border-gray-200 max-lg:w-[360px]",
+        "relative flex shrink-0 flex-col bg-white",
+        bottom ? "w-full border-t border-gray-200" : "h-full border-l border-gray-200",
       )}
+      style={bottom ? { height: current } : { width: current }}
     >
+      <div
+        role="separator"
+        aria-orientation={bottom ? "horizontal" : "vertical"}
+        aria-label="패널 크기 조절"
+        title="끌어서 크기 조절 · 더블클릭하면 기본 크기"
+        onPointerDown={startResize}
+        onDoubleClick={() => update(bottom ? { panelHeight: 380 } : { panelWidth: 420 })}
+        className={cn(
+          "group absolute z-20 flex items-center justify-center",
+          bottom ? "inset-x-0 -top-1.5 h-3 cursor-row-resize" : "inset-y-0 -left-1.5 w-3 cursor-col-resize",
+        )}
+      >
+        <span
+          className={cn(
+            "rounded-full bg-gray-300 opacity-0 transition-opacity group-hover:opacity-100",
+            size !== null && "bg-violet-500 opacity-100",
+            bottom ? "h-1 w-10" : "h-10 w-1",
+          )}
+        />
+      </div>
       <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-gray-100 px-2">
         {PANEL_TABS.map((t) => (
           <button

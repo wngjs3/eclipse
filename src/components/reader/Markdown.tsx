@@ -16,3 +16,14 @@ export function Markdown({ children, className }: { children: string; className?
     </div>
   );
 }
+
+const inlineComponents = { p: ({ children }: { children?: React.ReactNode }) => <>{children}</> };
+
+/** A sentence of Markdown (with math) rendered inline, without a wrapping paragraph. */
+export function InlineMarkdown({ children }: { children: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]} components={inlineComponents}>
+      {children}
+    </ReactMarkdown>
+  );
+}

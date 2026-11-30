@@ -7,6 +7,7 @@ export const HIGHLIGHT_COLORS: Record<HighlightColor, { label: string; fill: str
   green: { label: "초록", fill: "rgb(134 239 172 / 0.45)", dot: "#4ade80" },
   blue: { label: "파랑", fill: "rgb(147 197 253 / 0.45)", dot: "#60a5fa" },
   pink: { label: "분홍", fill: "rgb(249 168 212 / 0.45)", dot: "#f472b6" },
+  purple: { label: "보라", fill: "rgb(196 181 253 / 0.5)", dot: "#a78bfa" },
 };
 
 export type PageRects = { page: number; text: string; rects: Highlight["rects"] };

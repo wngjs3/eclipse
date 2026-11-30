@@ -76,10 +76,14 @@ function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; pro
       };
     case "translate-page":
       return {
-        system: `${system}\nFor translation tasks, output only the translation, without commentary.`,
+        system: `${system}\nFor this task, output only JSON Lines (one JSON object per line), no code fences, no commentary.`,
         prompt: [
-          `Translate page ${req.page} of the paper into ${lang}, paragraph by paragraph, preserving section headings, lists, math and citation markers.`,
-          "Fix line-break hyphenation and broken lines from PDF extraction. Skip running headers, footers and page numbers.",
+          `Translate page ${req.page} of the paper into ${lang}, sentence by sentence, so each translated sentence can be linked to its original.`,
+          'Output one line per source sentence: {"p": <paragraph number from 1>, "s": "<the source sentence copied exactly from the page text>", "t": "<its translation>"}',
+          'For section headings use {"p": <n>, "h": true, "s": "<heading as on the page>", "t": "<translated heading>"} on its own paragraph number.',
+          "Rules: keep reading order; cover all body text, captions and footnotes; skip running headers, footers and page numbers.",
+          "In \"s\", copy the words exactly as they appear in the page text (you may join a line-broken word and collapse whitespace). Do not paraphrase \"s\".",
+          "In \"t\", keep math as LaTeX ($...$), citation markers like [12], and symbols unchanged. Escape quotes properly so every line is valid JSON.",
           `\n<page number="${req.page}">\n${pages[(req.page ?? 1) - 1] ?? ""}\n</page>`,
         ].join("\n"),
       };

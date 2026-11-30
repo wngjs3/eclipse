@@ -93,7 +93,7 @@ export interface ConnectState {
   sessions: Partial<Record<Provider, LoginSession>>;
 }
 
-export type HighlightColor = "yellow" | "green" | "blue" | "pink";
+export type HighlightColor = "yellow" | "green" | "blue" | "pink" | "purple";
 
 export interface Highlight {
   id: string;

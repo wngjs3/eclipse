@@ -4,8 +4,9 @@ import { Languages, Loader2, Play, RefreshCw, Square, Type, X } from "lucide-rea
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { api, streamAi } from "./client-api";
-import { Markdown } from "./Markdown";
-import { engineFor, type ReaderSettings } from "./settings";
+import { parseAligned, type AlignedSeg } from "./alignment";
+import { InlineMarkdown, Markdown } from "./Markdown";
+import { translationEngineFor, type ReaderSettings } from "./settings";
 
 export interface Batch {
   running: boolean;
@@ -52,7 +53,7 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
       const s = settingsRef.current;
       try {
         const full = await streamAi(
-          { ...engineFor(s), task: "translate-page", paperId, page, lang: s.lang },
+          { ...translationEngineFor(s), task: "translate-page", paperId, page, lang: s.lang },
           (t) => setLive((l) => ({ ...l, [page]: t })),
           ac.signal,
         );
@@ -82,7 +83,7 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
     [paperId],
   );
 
-  /** Translates every page that has no translation yet, two at a time, in reading order. */
+  /** Translates every page that has no translation yet, N at a time (Settings → 동시 번역), from `startAt` on. */
   const translateAll = useCallback(
     async (numPages: number, startAt = 1) => {
       const order = Array.from({ length: numPages }, (_, i) => ((startAt - 1 + i) % numPages) + 1);
@@ -97,7 +98,8 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
           setBatch((b) => (b ? { ...b, done: b.done + 1 } : b));
         }
       };
-      await Promise.all([worker(), worker()]);
+      const n = Math.max(1, Math.min(8, Math.round(settingsRef.current.translateConcurrency || 8)));
+      await Promise.all(Array.from({ length: Math.min(n, todo.length) }, worker));
       setBatch((b) => (b ? { ...b, running: false } : b));
     },
     [translate],
@@ -116,6 +118,11 @@ const FONT_SIZES = [14, 16, 18];
 
 /** Translation shown next to its page, the same height as the page. */
 export function TranslationPane({
+  autoTranslate,
+  onAutoTranslate,
+  activeSeg,
+  onSegHover,
+  onSegClick,
   page,
   numPages,
   width,
@@ -145,7 +152,13 @@ export function TranslationPane({
   onStopAll: () => void;
   onFontSize: (size: number) => void;
   onClose: () => void;
+  autoTranslate: boolean;
+  onAutoTranslate: (on: boolean) => void;
+  activeSeg: number | null;
+  onSegHover: (idx: number | null) => void;
+  onSegClick: (idx: number) => void;
 }) {
+  const segs = parseAligned(text);
   return (
     <div
       className="flex shrink-0 flex-col overflow-hidden rounded-sm bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.06),0_2px_8px_rgb(0_0_0/0.06)]"
@@ -154,6 +167,19 @@ export function TranslationPane({
     >
       <div className="flex shrink-0 items-center gap-2 border-b border-gray-100 px-3 py-2">
         <AllPagesChip batch={batch} onStart={onTranslateAll} onStop={onStopAll} />
+        <button
+          type="button"
+          role="switch"
+          aria-checked={autoTranslate}
+          title="스크롤해서 보이는 페이지를 자동으로 번역"
+          onClick={() => onAutoTranslate(!autoTranslate)}
+          className={cn(
+            "rounded-md px-1.5 py-1 text-[11px] font-semibold",
+            autoTranslate ? "bg-violet-600 text-white" : "text-gray-500 hover:bg-gray-50",
+          )}
+        >
+          자동 {autoTranslate ? "ON" : "OFF"}
+        </button>
         <span className="mx-auto text-sm font-semibold tabular-nums">
           {page} / {numPages}
         </span>
@@ -178,8 +204,10 @@ export function TranslationPane({
           <X className="size-4" />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4" style={{ fontSize }}>
-        {text ? (
+      <div className="relative min-h-0 flex-1 overflow-y-auto px-5 py-4" style={{ fontSize }} data-tr-scroll={page}>
+        {segs && segs.length > 0 ? (
+          <AlignedBody segs={segs} busy={busy} active={activeSeg} onHover={onSegHover} onClick={onSegClick} />
+        ) : text && !segs ? (
           <Markdown className={cn("reader-translation", busy && "reader-caret")}>{text}</Markdown>
         ) : busy ? (
           <p className="flex items-center gap-2 text-sm text-gray-500">
@@ -264,6 +292,51 @@ export function PageSideTab({ onTranslatePage, onTranslateAll, batch }: { onTran
           <span className="rounded bg-gray-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">시작</span>
         )}
       </button>
+    </div>
+  );
+}
+
+/** Translation rendered sentence by sentence; each sentence is linked to its source sentence. */
+function AlignedBody({
+  segs,
+  busy,
+  active,
+  onHover,
+  onClick,
+}: {
+  segs: AlignedSeg[];
+  busy: boolean;
+  active: number | null;
+  onHover: (idx: number | null) => void;
+  onClick: (idx: number) => void;
+}) {
+  const blocks: { p: number; h: boolean; items: { seg: AlignedSeg; idx: number }[] }[] = [];
+  segs.forEach((seg, idx) => {
+    const last = blocks[blocks.length - 1];
+    if (last && last.p === seg.p && !seg.h && !last.h) last.items.push({ seg, idx });
+    else blocks.push({ p: seg.p, h: !!seg.h, items: [{ seg, idx }] });
+  });
+  const sentence = ({ seg, idx }: { seg: AlignedSeg; idx: number }) => (
+    <span
+      key={idx}
+      data-seg={idx}
+      onMouseEnter={() => onHover(idx)}
+      onMouseLeave={() => onHover(null)}
+      onClick={() => onClick(idx)}
+      className={cn("cursor-pointer rounded-[3px] transition-colors", active === idx ? "bg-sky-200/80" : "hover:bg-sky-100")}
+    >
+      <InlineMarkdown>{seg.t}</InlineMarkdown>{" "}
+    </span>
+  );
+  return (
+    <div className={cn("reader-md reader-translation", busy && "reader-caret")}>
+      {blocks.map((b, i) =>
+        b.h ? (
+          <h3 key={i}>{b.items.map(sentence)}</h3>
+        ) : (
+          <p key={i}>{b.items.map(sentence)}</p>
+        ),
+      )}
     </div>
   );
 }

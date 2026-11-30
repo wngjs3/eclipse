@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, Languages, Lightbulb, Moon, Sigma, Type, X } from "lucide-react";
+import { FileText, Languages, Layers, Lightbulb, Moon, Sigma, Type, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
@@ -216,6 +216,78 @@ function BasicSection({ connect }: { connect: ConnectState | null }) {
             </option>
           ))}
         </select>
+      </Row>
+      <Row
+        icon={Layers}
+        title="동시 번역 페이지 수"
+        desc="'모든 페이지' 번역 때 몇 페이지를 동시에 번역할지 정해요. 높을수록 빠르지만 구독 사용량을 더 빨리 쓰고 컴퓨터 부담이 커져요."
+      >
+        <div className="flex items-center gap-4">
+          <span className="w-14 text-sm text-gray-500 tabular-nums">{settings.translateConcurrency}페이지</span>
+          <input
+            type="range"
+            min={1}
+            max={8}
+            step={1}
+            value={settings.translateConcurrency}
+            onChange={(e) => update({ translateConcurrency: Number(e.target.value) })}
+            className="flex-1 accent-violet-600"
+            aria-label="동시 번역 페이지 수"
+          />
+        </div>
+      </Row>
+      <Row icon={Languages} title="번역용 모델" desc="페이지 번역과 문장 번역에만 쓸 모델이에요. 가볍고 빠른 모델을 고르면 번역이 더 빨라요.">
+        <select
+          value={settings.translateProvider ? `${settings.translateProvider}:${settings.translateModel}` : "same"}
+          onChange={(e) => {
+            if (e.target.value === "same") return update({ translateProvider: "", translateModel: "" });
+            const [provider, ...rest] = e.target.value.split(":");
+            update({ translateProvider: provider as Provider, translateModel: rest.join(":") });
+          }}
+          className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-[15px] outline-none focus:border-violet-400"
+        >
+          <option value="same">AI 모델과 같게</option>
+          <optgroup label="Claude Code">
+            <option value="claude:">자동 · 최신 Claude</option>
+            {models
+              .filter((x) => x.provider === "claude")
+              .map(({ m }) => (
+                <option key={m.id} value={`claude:${m.id}`}>
+                  {m.label}
+                </option>
+              ))}
+          </optgroup>
+          <optgroup label="Codex">
+            <option value="codex:">자동 · 최신 Codex</option>
+            {models
+              .filter((x) => x.provider === "codex")
+              .map(({ m }) => (
+                <option key={m.id} value={`codex:${m.id}`}>
+                  {m.label}
+                </option>
+              ))}
+          </optgroup>
+        </select>
+        {settings.translateProvider && (
+          <label className="mt-3 flex items-center gap-3 text-sm text-gray-600">
+            추론 강도
+            <select
+              value={settings.translateEffort}
+              onChange={(e) => update({ translateEffort: e.target.value as ReaderSettings["translateEffort"] })}
+              className="flex-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 outline-none"
+            >
+              <option value="">기본값</option>
+              <option value="low">낮음 · 빠름 (번역 추천)</option>
+              <option value="medium">보통</option>
+              <option value="high">높음</option>
+            </select>
+          </label>
+        )}
+        {connect && settings.translateProvider && !connect[settings.translateProvider].loggedIn && (
+          <p className="mt-2 text-sm text-amber-600">
+            {settings.translateProvider === "claude" ? "Claude Code" : "Codex"}가 아직 연동되지 않았어요. 상단의 &apos;AI 연동&apos;에서 연동해 주세요.
+          </p>
+        )}
       </Row>
       <Row icon={Lightbulb} title="AI 모델" desc="답변에 사용할 모델을 고르세요. 연동은 상단의 'AI 연동'에서 할 수 있어요.">
         <select

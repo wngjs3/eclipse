@@ -26,6 +26,10 @@ interface Props {
   captureMode: boolean;
   highlights: Highlight[];
   activeHighlight: string | null;
+  /** Source sentence linked to the translation the user is pointing at. */
+  syncRects?: Highlight["rects"];
+  /** Search matches on this page; `active` marks the current result. */
+  searchRects?: { rects: Highlight["rects"]; active: boolean }[];
   onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
   /** Extra UI attached to the page (e.g. the floating translate tab on its right edge). */
   aside?: React.ReactNode;
@@ -33,7 +37,7 @@ interface Props {
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, onCapture, registerEl, aside }: Props) {
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, searchRects, onCapture, registerEl, aside }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -160,6 +164,25 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
           )),
         )}
       </div>
+      {searchRects?.flatMap((m, mi) =>
+        m.rects.map((r, i) => (
+          <div
+            key={`find-${mi}-${i}`}
+            aria-hidden
+            data-search-active={m.active || undefined}
+            className={m.active ? "pointer-events-none absolute rounded-[2px] bg-orange-400/45 ring-2 ring-orange-500" : "pointer-events-none absolute rounded-[2px] bg-yellow-300/50"}
+            style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+          />
+        )),
+      )}
+      {syncRects?.map((r, i) => (
+        <div
+          key={`sync-${i}`}
+          aria-hidden
+          className="pointer-events-none absolute rounded-[2px] bg-sky-300/35 ring-1 ring-sky-400/70"
+          style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+        />
+      ))}
       {highlights.some((h) => h.note) &&
         highlights
           .filter((h) => h.note && h.rects[0])
