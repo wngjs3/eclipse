@@ -8,6 +8,7 @@ import {
   Copy,
   Highlighter,
   NotebookPen,
+  Network,
   Eye,
   PenLine,
   History,
@@ -23,7 +24,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { ExplanationEntry, Highlight, ReferenceList } from "@/lib/reader/types";
+import type { ExplanationEntry, Highlight, PaperLookup, Reference, ReferenceList } from "@/lib/reader/types";
 import { CitationCard, refKey } from "./CitationCard";
 import { HIGHLIGHT_COLORS } from "./highlights";
 import { Markdown } from "./Markdown";
@@ -32,7 +33,7 @@ import type { ChatState, SummaryState } from "./usePanelState";
 import { api } from "./client-api";
 import { AUTO_STYLE, type AutoKind, type AutoPick } from "./useAutoHighlights";
 
-export type PanelTab = "summary" | "chat" | "notes" | "note" | "references" | "history";
+export type PanelTab = "summary" | "chat" | "notes" | "note" | "references" | "related" | "history";
 
 export const PANEL_TABS: { id: PanelTab; label: string; icon: typeof Sparkles }[] = [
   { id: "summary", label: "요약", icon: Sparkles },
@@ -40,6 +41,7 @@ export const PANEL_TABS: { id: PanelTab; label: string; icon: typeof Sparkles }[
   { id: "notes", label: "주석", icon: Highlighter },
   { id: "note", label: "노트", icon: NotebookPen },
   { id: "references", label: "참고문헌", icon: BookMarked },
+  { id: "related", label: "관련 논문", icon: Network },
   { id: "history", label: "기록", icon: History },
 ];
 
@@ -169,6 +171,7 @@ export function SidePanel(props: Props) {
         {tab === "notes" && <NotesTab {...props} />}
         {tab === "note" && <NoteTab {...props} />}
         {tab === "references" && <ReferencesTab {...props} />}
+        {tab === "related" && <RelatedTab {...props} />}
         {tab === "history" && <HistoryTab {...props} />}
       </div>
     </aside>
@@ -639,6 +642,122 @@ function NoteTab({ paperId, highlights, page }: Props) {
           aria-label="논문 노트"
         />
       )}
+    </div>
+  );
+}
+
+// ---------- related papers tab ----------
+
+interface Related {
+  recommended: PaperLookup[];
+  citing: PaperLookup[];
+  source: "semanticscholar" | "arxiv" | null;
+}
+
+const asReference = (p: PaperLookup): Reference => ({
+  label: "",
+  text: p.title ?? "",
+  title: p.title,
+  year: p.year ? String(p.year) : null,
+  firstAuthor: p.authors[0] ?? null,
+  arxivId: p.arxivId,
+  doi: null,
+  url: p.url,
+});
+
+function RelatedTab({ paperId, refSummaries, onRefSummary, textReady }: Props) {
+  const [data, setData] = useState<Related | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"recommended" | "citing">("recommended");
+  const [loading, setLoading] = useState(false);
+
+  const load = (refresh = false) => {
+    setLoading(true);
+    setError(null);
+    fetch(`/api/papers/${paperId}/related${refresh ? "?refresh=1" : ""}`, { cache: "no-store" })
+      .then(async (r) => {
+        const body = (await r.json()) as Related & { error?: string };
+        if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+        setData(body);
+      })
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setLoading(false));
+  };
+  // Wait for the text (title, keywords) before the first search.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!textReady || started.current) return;
+    started.current = true;
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once
+  }, [textReady]);
+
+  const list = data ? data[view] : [];
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-gray-100 px-4 py-2 text-xs">
+        {(["recommended", "citing"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setView(k)}
+            className={cn(
+              "rounded-full border px-2.5 py-1",
+              view === k ? "border-violet-300 bg-violet-50 font-semibold text-violet-700" : "border-gray-200 text-gray-600 hover:bg-gray-50",
+            )}
+          >
+            {k === "recommended" ? "추천 논문" : "이 논문을 인용한 논문"} {data ? <span className="text-gray-400">{data[k].length}</span> : null}
+          </button>
+        ))}
+        <button
+          type="button"
+          title="새로 찾기"
+          aria-label="관련 논문 새로 찾기"
+          disabled={loading}
+          onClick={() => load(true)}
+          className="ml-auto rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-40"
+        >
+          <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-[#f7f7f9] px-3 py-3">
+        {!textReady || (loading && !data) ? (
+          <p className="flex items-center gap-2 p-2 text-sm text-gray-500">
+            <Loader2 className="size-4 animate-spin" /> 관련 논문을 찾는 중…
+          </p>
+        ) : error && !data ? (
+          <p className="p-2 text-sm text-red-600">{error}</p>
+        ) : list.length === 0 ? (
+          <p className="p-2 text-sm leading-6 text-gray-500">
+            {view === "citing"
+              ? data?.source === "arxiv"
+                ? "인용 정보는 Semantic Scholar에서 가져와요. 지금은 연결이 원활하지 않아 추천 논문만 arXiv 검색으로 보여드려요. 잠시 후 새로 찾기를 눌러 보세요."
+                : "아직 이 논문을 인용한 논문이 없어요."
+              : "관련 논문을 찾지 못했어요."}
+          </p>
+        ) : (
+          <>
+            {data?.source === "arxiv" && (
+              <p className="px-1 text-[11px] leading-4 text-gray-400">Semantic Scholar에 연결하지 못해 arXiv에서 키워드로 찾은 결과예요.</p>
+            )}
+            {list.map((p, i) => {
+              const r = asReference(p);
+              return (
+                <CitationCard
+                  key={`${view}-${p.arxivId ?? p.title}-${i}`}
+                  paperId={paperId}
+                  reference={r}
+                  preset={p}
+                  badge={p.year ? String(p.year) : "—"}
+                  summary={refSummaries[refKey(r)]}
+                  onSummary={onRefSummary}
+                  defaultOpen={false}
+                />
+              );
+            })}
+          </>
+        )}
+      </div>
     </div>
   );
 }

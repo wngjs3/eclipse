@@ -208,7 +208,7 @@ export async function changeFolder(action: "create" | "rename" | "delete", from:
 }
 
 /** Small per-paper JSON documents (highlights, references, keywords, tl;dr, …). */
-export const PAPER_DOCS = ["highlights", "references", "keywords", "tldr", "refsummaries", "autohl", "note", "drawings"] as const;
+export const PAPER_DOCS = ["highlights", "references", "keywords", "tldr", "refsummaries", "autohl", "note", "drawings", "related"] as const;
 export type PaperDoc = (typeof PAPER_DOCS)[number];
 
 export const readDoc = <T>(id: string, doc: PaperDoc, fallback: T) =>

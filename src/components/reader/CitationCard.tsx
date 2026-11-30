@@ -29,13 +29,17 @@ interface Props {
   summary?: string;
   onSummary: (key: string, text: string) => void;
   defaultOpen?: boolean;
+  /** Metadata already known (related papers), so no lookup is needed. */
+  preset?: PaperLookup;
+  /** Replaces the "[12]" label chip. */
+  badge?: string;
 }
 
 /** A cited paper: metadata from Semantic Scholar / arXiv, a Korean summary on demand, and "open in Eclipse". */
-export function CitationCard({ paperId, reference: r, context, summary, onSummary, defaultOpen = true }: Props) {
+export function CitationCard({ paperId, reference: r, context, summary, onSummary, defaultOpen = true, preset, badge }: Props) {
   const { settings } = useSettings();
   const [open, setOpen] = useState(defaultOpen);
-  const [info, setInfo] = useState<PaperLookup | null>(null);
+  const [info, setInfo] = useState<PaperLookup | null>(preset ?? null);
   const [error, setError] = useState<string | null>(null);
   const [showAbstract, setShowAbstract] = useState(false);
   const [ko, setKo] = useState(summary ?? "");
@@ -102,7 +106,7 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
     <div className="rounded-xl border border-gray-200 bg-white">
       <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-start gap-2 px-3 py-2.5 text-left">
         <span className="mt-0.5 shrink-0 rounded bg-violet-50 px-1.5 text-[11px] font-semibold text-violet-700">
-          {/^\d+$/.test(r.label) ? `[${r.label}]` : r.label || "ref"}
+          {badge ?? (/^\d+$/.test(r.label) ? `[${r.label}]` : r.label || "ref")}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[13px] leading-5 font-semibold text-gray-900">{title ?? r.text.slice(0, 140)}</span>

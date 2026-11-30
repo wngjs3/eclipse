@@ -11,7 +11,7 @@ import type {
   ReferenceList,
 } from "@/lib/reader/types";
 
-export type DocKind = "highlights" | "references" | "keywords" | "tldr" | "refsummaries" | "autohl" | "note" | "drawings";
+export type DocKind = "highlights" | "references" | "keywords" | "tldr" | "refsummaries" | "autohl" | "note" | "drawings" | "related";
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
