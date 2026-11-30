@@ -18,6 +18,7 @@ import {
   PanelLeft,
   Search as SearchIcon,
   Keyboard,
+  Highlighter,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -36,6 +37,7 @@ import { PdfPage, type PageSize, type Rect } from "./PdfPage";
 import { ProviderControls } from "./ProviderControls";
 import { engineFor, SettingsProvider, themeProps, translationEngineFor, useSettings } from "./settings";
 import { PageSideTab, TranslationPane, usePageTranslations } from "./PageTranslation";
+import { useAutoHighlights, type AutoPick, type AutoRects } from "./useAutoHighlights";
 import { findSentence, indexOfPosition, locateSegments, pageIndex, parseAligned, rectsFor } from "./alignment";
 import { PANEL_TABS, SidePanel, type PanelTab } from "./SidePanel";
 import { useChat, useSummary } from "./usePanelState";
@@ -116,6 +118,8 @@ function Reader({ id }: { id: string }) {
   const summaryState = useSummary(id, settings, textReady);
   const chatState = useChat(id, settings);
   const tr = usePageTranslations(id, settings);
+  const auto = useAutoHighlights(id, settings);
+  const [autoRects, setAutoRects] = useState<Map<number, AutoRects[]>>(new Map());
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -426,6 +430,56 @@ function Reader({ id }: { id: string }) {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- redraw on search/scale changes, not on every scroll
   }, [search.open, search.query, search.cur, search.counts, scale]);
+
+  // AI auto highlight: ask for the current and next page whenever the reader moves.
+  useEffect(() => {
+    if (!settings.autoHighlight || !textReady || !auto.loaded || sizes.length === 0) return;
+    auto.request([page, page + 1].filter((p) => p <= sizes.length));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- auto.request is stable
+  }, [settings.autoHighlight, textReady, auto.loaded, page, sizes.length]);
+
+  // Locate picked sentences in the text layer (fractions, so they survive zoom).
+  useEffect(() => {
+    if (!settings.autoHighlight) return;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const locate = () => {
+      let missing = false;
+      setAutoRects((prev) => {
+        let next: Map<number, AutoRects[]> | null = null;
+        for (const p of visible) {
+          const list = auto.picks[p];
+          if (!list || prev.get(p)?.length === list.length) continue;
+          const el = pageEls.current.get(p);
+          const index = el ? pageIndex(el) : null;
+          if (!el || !index) {
+            missing = true;
+            continue;
+          }
+          next ??= new Map(prev);
+          next.set(
+            p,
+            list.map((pick) => {
+              const r = findSentence(index, pick.s);
+              return { ...pick, rects: r ? rectsFor(el, index, r) : [] };
+            }),
+          );
+        }
+        return next ?? prev;
+      });
+      if (missing && tries++ < 8) timer = setTimeout(locate, 400);
+    };
+    timer = setTimeout(locate, 150);
+    return () => clearTimeout(timer);
+  }, [settings.autoHighlight, auto.picks, visible]);
+
+  const jumpToAuto = (page: number, pick: AutoPick) => {
+    const hit = autoRects.get(page)?.find((a) => a.s === pick.s);
+    const el = pageEls.current.get(page);
+    if (!hit?.rects[0] || !el || !scrollRef.current) return jump(page);
+    const y = el.offsetTop + hit.rects[0].y * el.offsetHeight - 120;
+    scrollRef.current.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+  };
 
   const scaleBeforeTranslate = useRef<number | null>(null);
   const toggleTranslateMode = (on: boolean, translatePage?: number) => {
@@ -754,6 +808,24 @@ function Reader({ id }: { id: string }) {
           <Languages className="size-4" />
           <span className="max-md:hidden">페이지 번역</span>
         </button>
+        <button
+          type="button"
+          disabled={!textReady}
+          onClick={() => {
+            update({ autoHighlight: !settings.autoHighlight });
+            if (settings.autoHighlight) auto.stop();
+          }}
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-40",
+            settings.autoHighlight ? "bg-violet-600 text-white" : "text-gray-700 hover:bg-gray-100",
+          )}
+          title="AI가 핵심 문장(새로움·방법·결과)을 색으로 표시"
+          aria-pressed={settings.autoHighlight}
+        >
+          <Highlighter className="size-4" />
+          <span className="max-md:hidden">자동 하이라이트</span>
+          {auto.busy.size > 0 && <span className="size-1.5 animate-pulse rounded-full bg-current" />}
+        </button>
         <div className="h-5 w-px bg-gray-200" />
         <ProviderControls />
         <button
@@ -838,6 +910,7 @@ function Reader({ id }: { id: string }) {
                   activeHighlight={hlPopover?.id ?? null}
                   syncRects={translateMode && sync?.page === i + 1 ? sync.rects : undefined}
                   searchRects={searchRects.get(i + 1)}
+                  autoRects={settings.autoHighlight ? autoRects.get(i + 1) : undefined}
                   onCapture={onCapture}
                   registerEl={registerEl}
                   aside={
@@ -1002,6 +1075,19 @@ function Reader({ id }: { id: string }) {
             onUpdateHighlight={updateHighlight}
             onDeleteHighlight={deleteHighlight}
             onJumpHighlight={(h) => jumpToHighlight(h)}
+            autoOn={settings.autoHighlight}
+            autoPicks={auto.picks}
+            autoBusy={auto.busy}
+            onAutoToggle={() => update({ autoHighlight: !settings.autoHighlight })}
+            onAutoAll={() => {
+              if (!settings.autoHighlight) update({ autoHighlight: true });
+              auto.request(Array.from({ length: sizes.length }, (_, i) => i + 1), false);
+            }}
+            onAutoRegenerate={() => {
+              setAutoRects(new Map());
+              void auto.regenerate().then(() => auto.request([page, page + 1]));
+            }}
+            onJumpAuto={jumpToAuto}
             references={references}
             refSummaries={refSummaries}
             onRefSummary={saveRefSummary}

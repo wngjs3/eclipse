@@ -9,7 +9,7 @@ import { assertLocal } from "@/lib/reader/local-only";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const TASKS = new Set(["explain", "translate", "translate-page", "summary", "chat", "figure", "keywords", "tldr", "ref-summary"]);
+const TASKS = new Set(["explain", "translate", "translate-page", "summary", "chat", "figure", "keywords", "tldr", "ref-summary", "auto-highlight"]);
 
 /** Streams the CLI's answer as plain text. Errors after the stream starts are appended as "\n\n[오류] ...". */
 export async function POST(request: NextRequest) {

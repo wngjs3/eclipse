@@ -14,7 +14,8 @@ export type AiTask =
   | "figure"
   | "keywords"
   | "tldr"
-  | "ref-summary";
+  | "ref-summary"
+  | "auto-highlight";
 
 export interface PaperMeta {
   id: string;

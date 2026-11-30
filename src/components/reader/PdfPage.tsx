@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Highlight } from "@/lib/reader/types";
 import { HIGHLIGHT_COLORS } from "./highlights";
+import { AUTO_STYLE, type AutoRects } from "./useAutoHighlights";
 
 export interface PageSize {
   width: number; // PDF points at scale 1
@@ -30,6 +31,8 @@ interface Props {
   syncRects?: Highlight["rects"];
   /** Search matches on this page; `active` marks the current result. */
   searchRects?: { rects: Highlight["rects"]; active: boolean }[];
+  /** AI auto highlights (key sentences) located on this page. */
+  autoRects?: AutoRects[];
   onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
   /** Extra UI attached to the page (e.g. the floating translate tab on its right edge). */
   aside?: React.ReactNode;
@@ -37,7 +40,7 @@ interface Props {
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, searchRects, onCapture, registerEl, aside }: Props) {
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, searchRects, autoRects, onCapture, registerEl, aside }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -147,6 +150,22 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
     >
       <canvas ref={canvasRef} className="page-canvas" aria-label={`Page ${pageNumber}`} />
       <div className="pointer-events-none absolute inset-0 mix-blend-multiply" aria-hidden>
+        {autoRects?.flatMap((a, ai) =>
+          a.rects.map((r, i) => (
+            <div
+              key={`auto-${ai}-${i}`}
+              data-auto={a.k}
+              className="absolute"
+              style={{
+                left: `${r.x * 100}%`,
+                top: `${(r.y + r.h * 0.55) * 100}%`,
+                width: `${r.w * 100}%`,
+                height: `${r.h * 0.45 * 100}%`,
+                background: AUTO_STYLE[a.k].fill,
+              }}
+            />
+          )),
+        )}
         {highlights.map((h) =>
           h.rects.map((r, i) => (
             <div

@@ -117,6 +117,21 @@ function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; pro
         ].join("\n"),
       };
     }
+    case "auto-highlight":
+      return {
+        system: `${system}\nFor this task, output only JSON Lines (one JSON object per line), no code fences, no commentary.`,
+        prompt: [
+          `Pick the key sentences on page ${req.page} that a busy reader should not miss, tagged by type:`,
+          '- "novelty": what is new — the problem framing, key idea or contribution;',
+          '- "method": how it works — the core technique, model, algorithm or setup;',
+          '- "result": what they found — main quantitative or qualitative findings and conclusions.',
+          "Pick 0 to 4 sentences for this page (0 if the page is references, acknowledgements or boilerplate). Prefer specific sentences over generic ones.",
+          `Output one line per pick: {"k": "novelty|method|result", "s": "<the sentence copied exactly from the page text>", "why": "<one short reason in ${lang}>"}`,
+          "Copy \"s\" verbatim from the page text (you may join a line-broken word and collapse whitespace).",
+          `\n<paper_start>\n${(pages[0] ?? "").slice(0, 2500)}\n</paper_start>`,
+          `\n<page number="${req.page}">\n${pages[(req.page ?? 1) - 1] ?? ""}\n</page>`,
+        ].join("\n"),
+      };
     case "keywords":
       return {
         system: `${system}\nFor this task, output only JSON with no code fences and no commentary.`,

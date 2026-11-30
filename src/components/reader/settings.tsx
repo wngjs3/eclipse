@@ -18,6 +18,7 @@ export interface ReaderSettings {
   translateConcurrency: number; // pages translated at the same time (1–8)
   autoTranslate: boolean; // translate pages automatically as they come into view (translation mode)
   lastHighlightColor: HighlightColor;
+  autoHighlight: boolean;
   /** Separate engine for translation; provider "" = same as the main AI model. */
   translateProvider: Provider | "";
   translateModel: string; // "" = newest for that provider
@@ -53,6 +54,7 @@ const DEFAULTS: ReaderSettings = {
   translateConcurrency: 8,
   autoTranslate: false,
   lastHighlightColor: "yellow",
+  autoHighlight: false,
   translateProvider: "",
   translateModel: "",
   translateEffort: "",
