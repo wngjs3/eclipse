@@ -19,6 +19,7 @@ export interface ReaderSettings {
   autoTranslate: boolean; // translate pages automatically as they come into view (translation mode)
   lastHighlightColor: HighlightColor;
   autoHighlight: boolean;
+  translateLayout: "side" | "overlay";
   /** Separate engine for translation; provider "" = same as the main AI model. */
   translateProvider: Provider | "";
   translateModel: string; // "" = newest for that provider
@@ -55,6 +56,7 @@ const DEFAULTS: ReaderSettings = {
   autoTranslate: false,
   lastHighlightColor: "yellow",
   autoHighlight: false,
+  translateLayout: "side",
   translateProvider: "",
   translateModel: "",
   translateEffort: "",

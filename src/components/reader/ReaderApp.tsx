@@ -40,6 +40,7 @@ import { engineFor, SettingsProvider, themeProps, translationEngineFor, useSetti
 import { PageSideTab, TranslationPane, usePageTranslations } from "./PageTranslation";
 import { linkAt, loadLinks, locateMention, mentionIn, resolveDest, type LinkArea, type LinkTarget } from "./internalLinks";
 import { LinkPreview } from "./LinkPreview";
+import { layoutOverlay, type OverlayBox } from "./TranslationOverlay";
 import { DrawingLayer, DrawPalette, PEN_COLORS, type DrawTool, type Stroke } from "./Drawing";
 import { useAutoHighlights, type AutoPick, type AutoRects } from "./useAutoHighlights";
 import { findSentence, indexOfPosition, locateSegments, pageIndex, parseAligned, rectsFor } from "./alignment";
@@ -130,6 +131,9 @@ function Reader({ id }: { id: string }) {
     timer: null,
     inPreview: false,
   });
+  const sideBySide = translateMode && settings.translateLayout !== "overlay";
+  const overlayMode = translateMode && settings.translateLayout === "overlay";
+  const [overlayBoxes, setOverlayBoxes] = useState<Map<number, { src: string; boxes: OverlayBox[] }>>(new Map());
   const [autoRects, setAutoRects] = useState<Map<number, AutoRects[]>>(new Map());
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -414,7 +418,8 @@ function Reader({ id }: { id: string }) {
   }, [fitDone, paper, jump]);
 
   /** Fit pages to the width; in translation mode, page and translation share it. */
-  const fitScale = (twoColumns: boolean) => {
+  const fitScale = (twoColumnsWanted: boolean) => {
+    const twoColumns = twoColumnsWanted && settings.translateLayout !== "overlay";
     if (!scrollRef.current || sizes.length === 0) return scale;
     const avail = scrollRef.current.clientWidth - 48 - (twoColumns ? 16 + 76 : 64);
     const fit = (twoColumns ? avail / 2 : avail) / sizes[0].width;
@@ -454,14 +459,45 @@ function Reader({ id }: { id: string }) {
 
   // Auto translate: pages near the viewport get translated as you scroll (translation mode, "자동" on).
   useEffect(() => {
-    if (!translateMode || !settings.autoTranslate || !textReady) return;
+    if (!translateMode || !(settings.autoTranslate || overlayMode) || !textReady) return;
     const slots = Math.max(1, settings.translateConcurrency) - tr.busy.size;
     if (slots <= 0) return;
     const todo = [...visible].sort((a, b) => Math.abs(a - page) - Math.abs(b - page)).filter((p) => !tr.saved[p] && !tr.busy.has(p) && !tr.errors[p]).slice(0, slots);
     if (!todo.length) return;
     const t = setTimeout(() => todo.forEach((p) => void tr.translate(p)), 0);
     return () => clearTimeout(t);
-  }, [translateMode, settings.autoTranslate, settings.translateConcurrency, textReady, visible, page, tr]);
+  }, [translateMode, settings.autoTranslate, overlayMode, settings.translateConcurrency, textReady, visible, page, tr]);
+
+  // "원문 위에" view: lay each translated paragraph over its source block.
+  useEffect(() => {
+    if (!overlayMode) return;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const place = () => {
+      let missing = false;
+      setOverlayBoxes((prev) => {
+        let next: typeof prev | null = null;
+        for (const p of visible) {
+          const src = tr.saved[p];
+          if (!src || prev.get(p)?.src === src) continue;
+          const segs = parseAligned(src);
+          const el = pageEls.current.get(p);
+          if (!segs?.length || !el) continue;
+          const boxes = layoutOverlay(el, segs);
+          if (!boxes) {
+            missing = true;
+            continue;
+          }
+          next ??= new Map(prev);
+          next.set(p, { src, boxes });
+        }
+        return next ?? prev;
+      });
+      if (missing && tries++ < 8) timer = setTimeout(place, 400);
+    };
+    timer = setTimeout(place, 150);
+    return () => clearTimeout(timer);
+  }, [overlayMode, tr.saved, visible]);
 
   // ---- in-document search ----
   const searchTotal = search.counts.reduce((a, b) => a + b, 0);
@@ -605,6 +641,19 @@ function Reader({ id }: { id: string }) {
     if (!hit?.rects[0] || !el || !scrollRef.current) return jump(page);
     const y = el.offsetTop + hit.rects[0].y * el.offsetHeight - 120;
     scrollRef.current.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+  };
+
+  const setTranslateLayout = (layout: "side" | "overlay") => {
+    const current = page;
+    update({ translateLayout: layout });
+    setSync(null);
+    requestAnimationFrame(() => {
+      if (!scrollRef.current || sizes.length === 0) return;
+      const avail = scrollRef.current.clientWidth - 48 - (layout === "side" ? 16 + 76 : 64);
+      const fit = (layout === "side" ? avail / 2 : avail) / sizes[0].width;
+      setScale(Math.round(Math.max(0.5, Math.min(2, fit)) * 100) / 100);
+      requestAnimationFrame(() => jump(current, false));
+    });
   };
 
   const scaleBeforeTranslate = useRef<number | null>(null);
@@ -1026,6 +1075,32 @@ function Reader({ id }: { id: string }) {
               그림·표·수식 영역을 드래그하세요 · Esc로 취소
             </div>
           )}
+          {translateMode && (
+            <div className="sticky top-3 z-30 mx-auto flex w-fit items-center gap-1 rounded-full border border-gray-200 bg-white/95 p-1 text-xs shadow-md backdrop-blur" data-translate-layout>
+              {(["side", "overlay"] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={settings.translateLayout === l || (l === "side" && settings.translateLayout !== "overlay")}
+                  onClick={() => setTranslateLayout(l)}
+                  className={cn(
+                    "rounded-full px-3 py-1 font-medium",
+                    (l === "overlay") === overlayMode ? "bg-violet-600 text-white" : "text-gray-600 hover:bg-gray-100",
+                  )}
+                >
+                  {l === "side" ? "나란히 보기" : "원문 위에 번역"}
+                </button>
+              ))}
+              {overlayMode && tr.busy.size > 0 && (
+                <span className="flex items-center gap-1 px-2 text-gray-500">
+                  <Loader2 className="size-3.5 animate-spin" /> {[...tr.busy].sort((x, y) => x - y).join(", ")}쪽 번역 중
+                </span>
+              )}
+              <button type="button" aria-label="번역 보기 닫기" onClick={() => toggleTranslateMode(false)} className="rounded-full p-1 text-gray-500 hover:bg-gray-100">
+                <X className="size-3.5" />
+              </button>
+            </div>
+          )}
           {error && <div className="m-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
           {!pdf ? (
             !error && (
@@ -1075,6 +1150,7 @@ function Reader({ id }: { id: string }) {
                   syncRects={translateMode && sync?.page === i + 1 ? sync.rects : undefined}
                   searchRects={searchRects.get(i + 1)}
                   autoRects={settings.autoHighlight ? autoRects.get(i + 1) : undefined}
+                  translationBoxes={overlayMode ? overlayBoxes.get(i + 1)?.boxes : undefined}
                   overlay={
                     <DrawingLayer
                       page={i + 1}
@@ -1103,7 +1179,7 @@ function Reader({ id }: { id: string }) {
                     ) : null
                   }
                 />
-                {translateMode && (
+                {sideBySide && (
                   <TranslationPane
                     page={i + 1}
                     numPages={sizes.length}
