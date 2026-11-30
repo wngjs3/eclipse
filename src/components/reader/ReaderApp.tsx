@@ -37,6 +37,8 @@ import { PdfPage, type PageSize, type Rect } from "./PdfPage";
 import { ProviderControls } from "./ProviderControls";
 import { engineFor, SettingsProvider, themeProps, translationEngineFor, useSettings } from "./settings";
 import { PageSideTab, TranslationPane, usePageTranslations } from "./PageTranslation";
+import { linkAt, loadLinks, locateMention, mentionIn, resolveDest, type LinkArea, type LinkTarget } from "./internalLinks";
+import { LinkPreview } from "./LinkPreview";
 import { useAutoHighlights, type AutoPick, type AutoRects } from "./useAutoHighlights";
 import { findSentence, indexOfPosition, locateSegments, pageIndex, parseAligned, rectsFor } from "./alignment";
 import { PANEL_TABS, SidePanel, type PanelTab } from "./SidePanel";
@@ -119,6 +121,13 @@ function Reader({ id }: { id: string }) {
   const chatState = useChat(id, settings);
   const tr = usePageTranslations(id, settings);
   const auto = useAutoHighlights(id, settings);
+  const [linkPreview, setLinkPreview] = useState<{ target: LinkTarget; top: number; left: number; pinned: boolean } | null>(null);
+  const linksRef = useRef(new Map<number, LinkArea[]>());
+  const hoverRef = useRef<{ link: LinkArea | null; timer: ReturnType<typeof setTimeout> | null; inPreview: boolean }>({
+    link: null,
+    timer: null,
+    inPreview: false,
+  });
   const [autoRects, setAutoRects] = useState<Map<number, AutoRects[]>>(new Map());
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -296,6 +305,56 @@ function Reader({ id }: { id: string }) {
     const el = pageEls.current.get(n);
     if (el && scrollRef.current) scrollRef.current.scrollTo({ top: el.offsetTop - 12, behavior: smooth ? "smooth" : "auto" });
   }, []);
+
+  const jumpTo = (t: { page: number; y: number }) => {
+    const el = pageEls.current.get(t.page);
+    if (!el || !scrollRef.current) return;
+    scrollRef.current.scrollTo({ top: Math.max(0, el.offsetTop + t.y * el.offsetHeight - 80), behavior: "smooth" });
+    setLinkPreview(null);
+  };
+
+  /** Link annotation under the pointer (loaded lazily per page). */
+  const linkUnder = (clientX: number, clientY: number, pageEl: HTMLElement | null): LinkArea | null => {
+    if (!pageEl || !pdf) return null;
+    const n = Number(pageEl.dataset.page);
+    const links = linksRef.current.get(n);
+    if (!links) {
+      void loadLinks(pdf, n).then((l) => linksRef.current.set(n, l));
+      return null;
+    }
+    const pb = pageEl.getBoundingClientRect();
+    return linkAt(links, (clientX - pb.left) / pb.width, (clientY - pb.top) / pb.height);
+  };
+
+  const previewPos = (clientX: number, clientY: number) => {
+    const cr = contentRef.current!.getBoundingClientRect();
+    return { top: clientY - cr.top + 16, left: Math.max(8, Math.min(cr.width - 470, clientX - cr.left - 230)) };
+  };
+
+  // Hovering an internal link (e.g. "Figure 3", "Section 2", "(4)") shows where it points.
+  const onPointerMove = (e: React.MouseEvent) => {
+    if (capture || e.buttons) return;
+    const h = hoverRef.current;
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-link-preview]")) return;
+    const link = linkUnder(e.clientX, e.clientY, target.closest<HTMLElement>(".reader-page"));
+    const usable = link && (link.url || (link.dest && !link.cite)) ? link : null;
+    if (scrollRef.current) scrollRef.current.style.cursor = usable || (link?.cite ?? false) ? "pointer" : "";
+    if (usable === h.link) return;
+    h.link = usable;
+    if (h.timer) clearTimeout(h.timer);
+    const { clientX, clientY } = e;
+    h.timer = setTimeout(async () => {
+      if (!usable) {
+        if (!h.inPreview) setLinkPreview((p) => (p?.pinned ? p : null));
+        return;
+      }
+      if (!usable.dest || !pdf) return;
+      const t = await resolveDest(pdf, usable.dest, mentionAt(clientX, clientY)?.label ?? "링크 위치");
+      if (t && hoverRef.current.link === usable)
+        setLinkPreview((p) => (p?.pinned ? p : { target: t, ...previewPos(clientX, clientY), pinned: false }));
+    }, usable ? 350 : 300);
+  };
 
   // Restore last read page once pages are laid out.
   useEffect(() => {
@@ -565,6 +624,26 @@ function Reader({ id }: { id: string }) {
             return;
           }
         }
+        const link = linkUnder(clientX, clientY, pageEl);
+        if (link?.url && !link.cite) {
+          window.open(link.url, "_blank", "noopener,noreferrer");
+          return;
+        }
+        if (link?.dest && pdf) {
+          if (hoverRef.current.timer) clearTimeout(hoverRef.current.timer);
+          void resolveDest(pdf, link.dest, mentionAt(clientX, clientY)?.label ?? "링크 위치").then((t) => {
+            if (t) setLinkPreview({ target: t, ...previewPos(clientX, clientY), pinned: true });
+          });
+          return;
+        }
+        const mention = mentionAt(clientX, clientY);
+        if (mention && pdf) {
+          void locateMention(pdf, mention, pageNo).then((t) => {
+            if (t) setLinkPreview({ target: t, ...previewPos(clientX, clientY), pinned: true });
+          });
+          return;
+        }
+        setLinkPreview(null);
         if (hit) {
           setCitePopover(null);
           setHlPopover({ id: hit.id, top: clientY - cr.top + 12, left: Math.max(8, Math.min(cr.width - 300, clientX - cr.left - 140)), focusNote: false });
@@ -856,7 +935,7 @@ function Reader({ id }: { id: string }) {
             onClose={() => setSearch((s) => ({ ...s, open: false }))}
           />
         )}
-        <div ref={scrollRef} onScroll={onScroll} className={cn("relative min-w-0 flex-1 overflow-auto touch-pan-x touch-pan-y", capture && "reader-capture")}>
+        <div ref={scrollRef} onScroll={onScroll} onMouseMove={onPointerMove} className={cn("relative min-w-0 flex-1 overflow-auto touch-pan-x touch-pan-y", capture && "reader-capture")}>
           {capture && (
             <div className="sticky top-3 z-20 mx-auto w-fit rounded-full bg-gray-900/85 px-4 py-1.5 text-xs text-white">
               그림·표·수식 영역을 드래그하세요 · Esc로 취소
@@ -1032,6 +1111,21 @@ function Reader({ id }: { id: string }) {
                     />
                   ))}
                 </div>
+              )}
+              {linkPreview && pdf && (
+                <LinkPreview
+                  pdf={pdf}
+                  target={linkPreview.target}
+                  top={linkPreview.top}
+                  left={linkPreview.left}
+                  pinned={linkPreview.pinned}
+                  onJump={jumpTo}
+                  onClose={() => setLinkPreview(null)}
+                  onHover={(inside) => {
+                    hoverRef.current.inPreview = inside;
+                    if (!inside && !linkPreview.pinned) setLinkPreview(null);
+                  }}
+                />
               )}
               {hlPopover && (
                 <HighlightEditor
@@ -1276,6 +1370,21 @@ function citationAt(x: number, y: number): { snippet: string; context: string } 
     .replace(/\s+/g, " ")
     .trim();
   return { snippet: hit[0], context: ctx.slice(0, 600) };
+}
+
+/** "Figure 3" / "Table 2" / "Section 4.1" / "Eq. (5)" under the pointer. */
+function mentionAt(x: number, y: number) {
+  const span = document
+    .elementsFromPoint(x, y)
+    .find((el): el is HTMLElement => el instanceof HTMLElement && el.parentElement?.classList.contains("textLayer") === true);
+  if (!span) return null;
+  const offset = caretOffset(x, y, span);
+  if (offset == null) return null;
+  const sibs = Array.from(span.parentElement!.children) as HTMLElement[];
+  const i = sibs.indexOf(span);
+  const before = sibs.slice(Math.max(0, i - 2), i).map((s) => s.textContent ?? "").join("");
+  const after = sibs.slice(i + 1, i + 3).map((s) => s.textContent ?? "").join("");
+  return mentionIn(before + (span.textContent ?? "") + after, before.length + offset);
 }
 
 function caretOffset(x: number, y: number, span: HTMLElement): number | null {
