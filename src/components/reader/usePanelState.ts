@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatMessage, Keyword } from "@/lib/reader/types";
 import { api, streamAi } from "./client-api";
 import { engineFor, type ReaderSettings } from "./settings";
+import { stripSources } from "./sources";
 
 // These hooks live in the reader (not inside a tab), so generation keeps going while
 // the user switches tabs, closes the panel or moves it to the bottom.
@@ -111,11 +112,24 @@ export function useSummary(paperId: string, settings: ReaderSettings, textReady:
 
 export type SummaryState = ReturnType<typeof useSummary>;
 
-/** Paper chat; streaming continues while other tabs are open. */
+export interface ChatThread {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  createdAt: string;
+}
+
+const newThread = (): ChatThread => ({ id: crypto.randomUUID(), title: "새 토론", messages: [], createdAt: new Date().toISOString() });
+
+/** Paper discussions (several threads); streaming continues while other tabs are open. */
 export function useChat(paperId: string, settings: ReaderSettings) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const threadsRef = useRef<ChatThread[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [refPapers, setRefPapers] = useState<{ id: string; title: string }[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const settingsRef = useRef(settings);
 
@@ -123,31 +137,84 @@ export function useChat(paperId: string, settings: ReaderSettings) {
     settingsRef.current = settings;
   }, [settings]);
 
+  const commit = useCallback(
+    (next: ChatThread[], persist = true) => {
+      threadsRef.current = next;
+      setThreads(next);
+      if (persist) void api.putDoc(paperId, "chats", { threads: next }).catch(() => undefined);
+    },
+    [paperId],
+  );
+
   useEffect(() => {
-    api.getData.chat(paperId).then(setMessages).catch(() => undefined);
-    return () => abortRef.current?.abort();
+    let alive = true;
+    (async () => {
+      const doc = await api.getDoc<{ threads: ChatThread[] }>(paperId, "chats").catch(() => null);
+      let list = doc?.threads ?? [];
+      if (!doc) {
+        // Older versions kept one conversation in chat.json.
+        const old = await api.getData.chat(paperId).catch(() => [] as ChatMessage[]);
+        if (old.length) list = [{ ...newThread(), title: old.find((m) => m.role === "user")?.content.slice(0, 40) ?? "토론", messages: old }];
+      }
+      if (!alive) return;
+      if (list.length === 0) list = [newThread()];
+      threadsRef.current = list;
+      setThreads(list);
+      setActiveId(list[list.length - 1].id);
+    })();
+    return () => {
+      alive = false;
+      abortRef.current?.abort();
+    };
   }, [paperId]);
 
+  const active = threads.find((t) => t.id === activeId) ?? threads[threads.length - 1] ?? null;
+  const messages = active?.messages ?? [];
+
+  const setThreadMessages = (tid: string, msgs: ChatMessage[], persist: boolean) => {
+    commit(
+      threadsRef.current.map((t) =>
+        t.id === tid
+          ? { ...t, messages: msgs, title: t.title === "새 토론" && msgs[0] ? msgs[0].content.replace(/\s+/g, " ").slice(0, 40) : t.title }
+          : t,
+      ),
+      persist,
+    );
+  };
+
+  /** Sends `question`, optionally replacing the conversation from message index `from` (edit). */
   const send = useCallback(
-    async (question: string, page: number) => {
+    async (question: string, page: number, from?: number) => {
       const q = question.trim();
-      if (!q || busy) return;
+      const thread = threadsRef.current.find((t) => t.id === (activeId ?? "")) ?? threadsRef.current[threadsRef.current.length - 1];
+      if (!q || busy || !thread) return;
       const now = new Date().toISOString();
-      const history = messages.map(({ role, content }) => ({ role, content }));
-      const base: ChatMessage[] = [...messages, { role: "user", content: q, createdAt: now }];
-      setMessages([...base, { role: "assistant", content: "", createdAt: now }]);
+      const prior = from === undefined ? thread.messages : thread.messages.slice(0, from);
+      const history = prior.map(({ role, content }) => ({ role, content: stripSources(content) }));
+      const base: ChatMessage[] = [...prior, { role: "user", content: q, createdAt: now }];
+      setThreadMessages(thread.id, [...base, { role: "assistant", content: "", createdAt: now }], false);
       setInput("");
       setBusy(true);
+      setStartedAt(Date.now());
       const ac = new AbortController();
       abortRef.current = ac;
       const s = settingsRef.current;
       let answer = "";
       try {
         answer = await streamAi(
-          { ...engineFor(s), task: "chat", paperId, page, question: q, history, lang: s.lang },
+          {
+            ...engineFor(s),
+            task: "chat",
+            paperId,
+            page,
+            question: q,
+            history,
+            lang: s.lang,
+            refPaperIds: refPapers.map((r) => r.id),
+          },
           (t) => {
             answer = t;
-            setMessages([...base, { role: "assistant", content: t, createdAt: now }]);
+            setThreadMessages(thread.id, [...base, { role: "assistant", content: t, createdAt: now }], false);
           },
           ac.signal,
         );
@@ -155,21 +222,49 @@ export function useChat(paperId: string, settings: ReaderSettings) {
         if (!ac.signal.aborted) answer = `[오류] ${(e as Error).message}`;
       } finally {
         setBusy(false);
-        const final: ChatMessage[] = [...base, { role: "assistant", content: answer || "(중지됨)", createdAt: now }];
-        setMessages(final);
-        void api.putData(paperId, "chat", final).catch(() => undefined);
+        setStartedAt(null);
+        setThreadMessages(thread.id, [...base, { role: "assistant", content: answer || "(중지됨)", createdAt: now }], true);
       }
     },
-    [busy, messages, paperId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setThreadMessages only uses refs
+    [busy, activeId, paperId, refPapers],
   );
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
-  const clear = useCallback(() => {
-    setMessages([]);
-    void api.putData(paperId, "chat", []);
-  }, [paperId]);
+  const createThread = useCallback(() => {
+    const cur = threadsRef.current;
+    const last = cur[cur.length - 1];
+    if (last && last.messages.length === 0) return setActiveId(last.id);
+    const t = newThread();
+    commit([...cur, t]);
+    setActiveId(t.id);
+  }, [commit]);
+  const deleteThread = useCallback(
+    (tid: string) => {
+      let next = threadsRef.current.filter((t) => t.id !== tid);
+      if (next.length === 0) next = [newThread()];
+      commit(next);
+      setActiveId(next[next.length - 1].id);
+    },
+    [commit],
+  );
 
-  return { messages, input, setInput, busy, send, stop, clear };
+  return {
+    threads,
+    active,
+    setActiveId,
+    createThread,
+    deleteThread,
+    messages,
+    input,
+    setInput,
+    busy,
+    startedAt,
+    send,
+    stop,
+    refPapers,
+    setRefPapers,
+  };
 }
 
 export type ChatState = ReturnType<typeof useChat>;

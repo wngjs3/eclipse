@@ -35,6 +35,17 @@ const BASE = (lang: string) =>
   ].join("\n");
 
 /** Adds the user's personal prompts (from settings) to the system prompt for the matching task. */
+/** Asks for [n] markers plus a machine-readable list of the exact sentences they point to. */
+export const CITE_RULES = [
+  "Cite the paper: after a claim that uses it, put a marker like [1] (one number per bracket; write [1][2] for two sources).",
+  "Number sources in order of first use and reuse a number for the same source.",
+  "At the very end, after everything else, output the sources block exactly like this (one JSON object per line):",
+  "<sources>",
+  '{"n": 1, "p": <page number>, "q": "<the supporting sentence or phrase copied verbatim from that page, at most ~30 words>"}',
+  "</sources>",
+  "Only cite text that appears in the paper; copy q exactly (you may join a hyphenated line break). Do not mention the sources block in the answer.",
+].join("\n");
+
 export function buildPrompt(req: AiRequest, pages: string[]): { system: string; prompt: string } {
   const out = buildBasePrompt(req, pages);
   const c = req.custom ?? {};
@@ -99,6 +110,7 @@ function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; pro
           "## 한계와 열린 질문",
           "## 읽을 때 중요한 부분 (which sections/figures matter most, with page numbers)",
           "(Write the section headings in the answer language.)",
+          CITE_RULES,
           `\n<paper>\n${paperContext(pages)}\n</paper>`,
         ].join("\n"),
       };
@@ -108,9 +120,13 @@ function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; pro
         .map((m) => `<${m.role}>\n${m.content}\n</${m.role}>`)
         .join("\n");
       return {
-        system: `${system}\nCite page numbers like (p. 4) when you use the paper.`,
+        system: `${system}\n${CITE_RULES}`,
         prompt: [
           `<paper>\n${paperContext(pages)}\n</paper>`,
+          ...(req.refPapers ?? []).map(
+            (r, i) =>
+              `\n<reference_paper index="${i + 1}" title="${r.title.replace(/"/g, "'")}">\n${r.text}\n</reference_paper>\n(The reader attached this other paper for comparison. Cite it in prose by title, not with [n] markers.)`,
+          ),
           history ? `\n<conversation_so_far>\n${history}\n</conversation_so_far>` : "",
           req.page ? `\nThe reader is currently on page ${req.page}.` : "",
           `\n<question>\n${(req.question ?? "").trim()}\n</question>`,

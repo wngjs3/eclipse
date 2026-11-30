@@ -30,6 +30,8 @@ interface Props {
   activeHighlight: string | null;
   /** Source sentence linked to the translation the user is pointing at. */
   syncRects?: Highlight["rects"];
+  /** A cited sentence the reader asked to see (fades out). */
+  flashRects?: Highlight["rects"];
   /** Search matches on this page; `active` marks the current result. */
   searchRects?: { rects: Highlight["rects"]; active: boolean }[];
   /** AI auto highlights (key sentences) located on this page. */
@@ -45,7 +47,7 @@ interface Props {
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, searchRects, autoRects, overlay, translationBoxes, onCapture, registerEl, aside }: Props) {
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, flashRects, searchRects, autoRects, overlay, translationBoxes, onCapture, registerEl, aside }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -199,6 +201,15 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
           />
         )),
       )}
+      {flashRects?.map((r, i) => (
+        <div
+          key={`flash-${i}`}
+          aria-hidden
+          data-flash
+          className="reader-flash pointer-events-none absolute rounded-[2px] bg-amber-300/50 ring-2 ring-amber-400"
+          style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+        />
+      ))}
       {syncRects?.map((r, i) => (
         <div
           key={`sync-${i}`}

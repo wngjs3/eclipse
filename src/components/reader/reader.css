@@ -228,3 +228,12 @@
 .reader-root[data-theme="dark"] .from-white {
   --tw-gradient-from: #1d1d22;
 }
+
+/* Cited sentence located from an answer: pulse, then fade. */
+@keyframes reader-flash {
+  0%, 40% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.reader-flash {
+  animation: reader-flash 3.5s ease-out forwards;
+}

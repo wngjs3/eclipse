@@ -65,6 +65,10 @@ export interface AiRequest {
   lang?: string; // target language, e.g. "한국어"
   /** Personal instructions from settings (each ≤ 4000 chars). */
   custom?: { system?: string; explain?: string; keywords?: string; tldr?: string; summary?: string };
+  /** Other library papers to use as extra context in chat ("참고 논문 추가"). */
+  refPaperIds?: string[];
+  /** Filled in by the server from refPaperIds. */
+  refPapers?: { title: string; text: string }[];
 }
 
 export interface ModelOption {

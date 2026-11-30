@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ArrowUp,
   BookMarked,
   ChevronDown,
   ChevronsUpDown,
@@ -13,7 +12,6 @@ import {
   PenLine,
   History,
   Loader2,
-  MessageSquare,
   PanelBottom,
   PanelRight,
   RefreshCw,
@@ -29,16 +27,16 @@ import { CitationCard, refKey } from "./CitationCard";
 import { HIGHLIGHT_COLORS } from "./highlights";
 import { Markdown } from "./Markdown";
 import { formatMathForCopy, useSettings } from "./settings";
-import { useConnectState } from "./ConnectPanel";
+import { AnswerMarkdown, Composer, DiscussionSection } from "./Discussion";
+import { stripSources } from "./sources";
 import type { ChatState, SummaryState } from "./usePanelState";
 import { api } from "./client-api";
 import { AUTO_STYLE, type AutoKind, type AutoPick } from "./useAutoHighlights";
 
-export type PanelTab = "summary" | "chat" | "notes" | "note" | "references" | "related" | "history";
+export type PanelTab = "summary" | "notes" | "note" | "references" | "related" | "history";
 
 export const PANEL_TABS: { id: PanelTab; label: string; icon: typeof Sparkles }[] = [
-  { id: "summary", label: "요약", icon: Sparkles },
-  { id: "chat", label: "채팅", icon: MessageSquare },
+  { id: "summary", label: "요약·토론", icon: Sparkles },
   { id: "notes", label: "주석", icon: Highlighter },
   { id: "note", label: "노트", icon: NotebookPen },
   { id: "references", label: "참고문헌", icon: BookMarked },
@@ -64,6 +62,7 @@ interface Props {
   onUpdateHighlight: (id: string, patch: Partial<Highlight>) => void;
   onDeleteHighlight: (id: string) => void;
   onJumpHighlight: (h: Highlight) => void;
+  onLocateSource: (page: number, quote: string) => void;
   autoOn: boolean;
   autoPicks: Record<number, AutoPick[]>;
   autoBusy: Set<number>;
@@ -168,7 +167,6 @@ export function SidePanel(props: Props) {
       </div>
       <div className="min-h-0 flex-1">
         {tab === "summary" && <SummaryTab {...props} />}
-        {tab === "chat" && <ChatTab {...props} />}
         {tab === "notes" && <NotesTab {...props} />}
         {tab === "note" && <NoteTab {...props} />}
         {tab === "references" && <ReferencesTab {...props} />}
@@ -189,10 +187,40 @@ function NeedsText() {
 
 // ---------- summary tab: keyword dictionary · 3-line summary · detailed summary ----------
 
-function SummaryTab({ textReady, summaryState: st, onJump }: Props) {
-  const [selected, setSelected] = useState<string | null>(null);
+function SummaryTab(props: Props) {
+  const { textReady, summaryState: st, chatState, page, paperId, onJump, onLocateSource, chatSeed, onChatSeedUsed } = props;
+  const src = { paperId, onJump, onLocate: onLocateSource };
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const count = chatState.messages.length;
+  const lastLen = chatState.messages[count - 1]?.content.length ?? 0;
+  const prevCount = useRef(count);
+  // Follow the conversation: jump to the discussion when a question is sent, keep the answer in view while it streams.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const grew = count > prevCount.current;
+    if (grew || (chatState.busy && el.scrollHeight - el.scrollTop - el.clientHeight < 160))
+      el.scrollTo({ top: el.scrollHeight, behavior: grew ? "smooth" : "auto" });
+    prevCount.current = count;
+  }, [count, lastLen, chatState.busy]);
+  useEffect(() => {
+    if (chatSeed) requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }));
+  }, [chatSeed]);
   if (!textReady) return <NeedsText />;
-  if (!st.loaded) return null;
+  return (
+    <div className="flex h-full flex-col">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+        {st.loaded && <SummarySections {...props} />}
+        <DiscussionSection chat={chatState} page={page} src={src} />
+      </div>
+      <Composer chat={chatState} page={page} keywords={st.keywords} paperId={paperId} seed={chatSeed} onSeedUsed={onChatSeedUsed} />
+    </div>
+  );
+}
+
+function SummarySections({ summaryState: st, onJump, onLocateSource, paperId }: Props) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const src = { paperId, onJump, onLocate: onLocateSource };
   const { keywords, tldr, summary, busy, errors, run, stop } = st;
   const nothing = !keywords?.length && !tldr && !summary && !Object.values(busy).some(Boolean);
   if (nothing)
@@ -214,7 +242,7 @@ function SummaryTab({ textReady, summaryState: st, onJump }: Props) {
 
   const sel = keywords?.find((k) => k.term === selected) ?? null;
   return (
-    <div className="h-full space-y-1 overflow-y-auto px-3 py-3">
+    <div className="space-y-1 px-3 pt-3">
       <Section
         title="키워드 사전"
         busy={busy.keywords}
@@ -260,14 +288,12 @@ function SummaryTab({ textReady, summaryState: st, onJump }: Props) {
         title="요약"
         busy={busy.summary}
         error={errors.summary}
-        copyText={summary ?? undefined}
+        copyText={summary ? stripSources(summary) : undefined}
         onRegenerate={() => void run("summary")}
         onStop={() => stop("summary")}
         empty={!summary}
       >
-        <Markdown className={cn(busy.summary && "reader-caret")} onPage={onJump}>
-          {summary ?? ""}
-        </Markdown>
+        <AnswerMarkdown text={summary ?? ""} busy={busy.summary} src={src} />
       </Section>
     </div>
   );
@@ -542,46 +568,6 @@ function NotesTab(props: Props) {
   );
 }
 
-/** Model picker under the chat box (changes the app-wide model, like the header switch). */
-function ChatModelPicker() {
-  const { settings, update } = useSettings();
-  const { state } = useConnectState(false);
-  const value = `${settings.provider}:${settings.provider === "claude" ? settings.claudeModel : settings.codexModel}`;
-  const groups = (["claude", "codex"] as const).map((p) => ({
-    p,
-    label: p === "claude" ? "Claude" : "Codex",
-    ok: !!state?.[p].loggedIn,
-    models: state?.models[p] ?? [],
-  }));
-  return (
-    <label className="flex min-w-0 items-center gap-1 text-xs text-gray-500">
-      <Sparkles className="size-3.5 shrink-0" />
-      <select
-        aria-label="채팅 모델"
-        value={value}
-        onChange={(e) => {
-          const [p, ...rest] = e.target.value.split(":");
-          const id = rest.join(":");
-          update(p === "claude" ? { provider: "claude", claudeModel: id } : { provider: "codex", codexModel: id });
-        }}
-        className="max-w-56 min-w-0 truncate rounded-md bg-transparent py-0.5 outline-none hover:bg-gray-100"
-      >
-        {!state && <option value={value}>{settings.provider === "claude" ? "Claude" : "Codex"} · 기본 모델</option>}
-        {groups.map((g) => (
-          <optgroup key={g.p} label={g.ok ? g.label : `${g.label} (연동 필요)`}>
-            <option value={`${g.p}:`}>{g.label} · 기본(최신) 모델</option>
-            {g.models.map((m) => (
-              <option key={m.id} value={`${g.p}:${m.id}`}>
-                {g.label} · {m.label.replace(/^Claude /, "")}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-    </label>
-  );
-}
-
 // ---------- note tab: a free-form Markdown note per paper ----------
 
 function NoteTab({ paperId, highlights, page }: Props) {
@@ -847,104 +833,6 @@ function ReferencesTab({ paperId, references, refSummaries, onRefSummary, textRe
     </div>
   );
 }
-
-function ChatTab({ textReady, page, chatSeed, onChatSeedUsed, chatState: chat, onJump }: Props) {
-  const endRef = useRef<HTMLDivElement | null>(null);
-  const { messages, input, setInput, busy, send, stop, clear } = chat;
-
-  useEffect(() => {
-    if (chatSeed) {
-      setInput(`"${chatSeed}"\n\n`);
-      onChatSeedUsed();
-    }
-  }, [chatSeed, onChatSeedUsed, setInput]);
-
-  useEffect(() => {
-    void endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages]);
-
-  if (!textReady) return <NeedsText />;
-  return (
-    <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-        {messages.length === 0 && (
-          <div className="space-y-2 py-4 text-sm text-gray-500">
-            <p>논문 내용에 대해 무엇이든 물어보세요. 답변은 페이지 번호와 함께 논문을 근거로 합니다.</p>
-            {["이 논문의 핵심 기여를 3줄로", "실험 설정과 데이터셋은?", "이 방법의 한계는?"].map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => setInput(q)}
-                className="mr-2 rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-        )}
-        {messages.map((m, i) =>
-          m.role === "user" ? (
-            <div key={i} className="ml-8 rounded-2xl rounded-tr-sm bg-violet-600 px-3.5 py-2 text-sm whitespace-pre-wrap text-white">
-              {m.content}
-            </div>
-          ) : (
-            <div key={i} className="mr-2">
-              {m.content ? (
-                <Markdown className={busy && i === messages.length - 1 ? "reader-caret" : undefined} onPage={onJump}>
-                  {m.content}
-                </Markdown>
-              ) : (
-                <Loader2 className="size-4 animate-spin text-gray-400" />
-              )}
-            </div>
-          ),
-        )}
-        <div ref={endRef} />
-      </div>
-      <div className="shrink-0 border-t border-gray-100 p-3">
-        <div className="flex items-end gap-2 rounded-xl border border-gray-200 px-3 py-2 focus-within:border-violet-400">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void send(input, page);
-              }
-            }}
-            rows={Math.min(6, Math.max(1, input.split("\n").length))}
-            placeholder="논문에 대해 질문하기 (Enter 전송, Shift+Enter 줄바꿈)"
-            className="max-h-40 flex-1 resize-none bg-transparent text-sm outline-none"
-          />
-          {busy ? (
-            <button type="button" aria-label="중지" onClick={stop} className="rounded-lg bg-gray-200 p-1.5">
-              <Square className="size-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              aria-label="전송"
-              onClick={() => void send(input, page)}
-              disabled={!input.trim()}
-              className="rounded-lg bg-violet-600 p-1.5 text-white disabled:opacity-40"
-            >
-              <ArrowUp className="size-4" />
-            </button>
-          )}
-        </div>
-        <div className="mt-2 flex items-center gap-2">
-          <ChatModelPicker />
-          {messages.length > 0 && !busy && (
-            <button type="button" onClick={clear} className="ml-auto text-xs text-gray-400 hover:text-gray-600">
-              대화 지우기
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 
 const KIND_LABEL = { explain: "설명", translate: "번역", figure: "그림·수식" } as const;
 

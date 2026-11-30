@@ -635,6 +635,34 @@ function Reader({ id }: { id: string }) {
     return () => clearTimeout(timer);
   }, [settings.autoHighlight, auto.picks, visible]);
 
+  // "출처 근처로 이동": scroll to the cited sentence and flash it.
+  const [flash, setFlash] = useState<{ page: number; rects: Highlight["rects"] } | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const locateSource = (p: number, quote: string) => {
+    jump(p);
+    let tries = 0;
+    const find = () => {
+      const el = pageEls.current.get(p);
+      const index = el ? pageIndex(el) : null;
+      if (!el || !index) {
+        if (tries++ < 12) setTimeout(find, 250);
+        return;
+      }
+      // Try the whole sentence, then its first words (PDF text often differs slightly).
+      const words = quote.split(/\s+/);
+      const range =
+        findSentence(index, quote) ?? findSentence(index, words.slice(0, 12).join(" ")) ?? findSentence(index, words.slice(0, 6).join(" "));
+      if (!range) return;
+      const rects = rectsFor(el, index, range);
+      if (!rects.length || !scrollRef.current) return;
+      scrollRef.current.scrollTo({ top: Math.max(0, el.offsetTop + rects[0].y * el.offsetHeight - scrollRef.current.clientHeight / 3), behavior: "smooth" });
+      setFlash({ page: p, rects });
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => setFlash(null), 3500);
+    };
+    setTimeout(find, 350);
+  };
+
   const jumpToAuto = (page: number, pick: AutoPick) => {
     const hit = autoRects.get(page)?.find((a) => a.s === pick.s);
     const el = pageEls.current.get(page);
@@ -1148,6 +1176,7 @@ function Reader({ id }: { id: string }) {
                   highlights={highlightsByPage.get(i + 1) ?? NO_HIGHLIGHTS}
                   activeHighlight={hlPopover?.id ?? null}
                   syncRects={translateMode && sync?.page === i + 1 ? sync.rects : undefined}
+                  flashRects={flash?.page === i + 1 ? flash.rects : undefined}
                   searchRects={searchRects.get(i + 1)}
                   autoRects={settings.autoHighlight ? autoRects.get(i + 1) : undefined}
                   translationBoxes={overlayMode ? overlayBoxes.get(i + 1)?.boxes : undefined}
@@ -1234,7 +1263,7 @@ function Reader({ id }: { id: string }) {
                     onClick={() => {
                       setChatSeed(popup.text);
                       setPanelOpen(true);
-                      setTab("chat");
+                      setTab("summary");
                       setPopup(null);
                     }}
                   />
@@ -1343,6 +1372,7 @@ function Reader({ id }: { id: string }) {
             onUpdateHighlight={updateHighlight}
             onDeleteHighlight={deleteHighlight}
             onJumpHighlight={(h) => jumpToHighlight(h)}
+            onLocateSource={locateSource}
             autoOn={settings.autoHighlight}
             autoPicks={auto.picks}
             autoBusy={auto.busy}

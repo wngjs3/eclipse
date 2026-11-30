@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { runCli } from "@/lib/reader/cli";
 import { CLAUDE_MODELS, codexModels } from "@/lib/reader/connect";
-import { buildPrompt } from "@/lib/reader/prompts";
+import { buildPrompt, paperContext } from "@/lib/reader/prompts";
 import { assertId, getPaper, readPageTexts } from "@/lib/reader/storage";
 import { EFFORTS, type AiRequest } from "@/lib/reader/types";
 import { assertLocal } from "@/lib/reader/local-only";
@@ -44,6 +44,22 @@ export async function POST(request: NextRequest) {
   // No model chosen = the newest one: Opus 5.5 for Claude, the top of Codex's own catalog for Codex.
   const model =
     body.model || (body.provider === "claude" ? CLAUDE_MODELS[0].id : (await codexModels())[0]?.id) || undefined;
+
+  // "참고 논문 추가": other library papers as extra context (trimmed so the main paper keeps priority).
+  if (body.task === "chat" && Array.isArray(body.refPaperIds) && body.refPaperIds.length) {
+    const ids = body.refPaperIds.filter((x) => typeof x === "string" && x !== body.paperId).slice(0, 3);
+    body.refPapers = [];
+    for (const rid of ids) {
+      try {
+        assertId(rid);
+        const meta = await getPaper(rid);
+        const texts = await readPageTexts(rid);
+        if (meta && texts.length) body.refPapers.push({ title: meta.title, text: paperContext(texts, 40_000) });
+      } catch {
+        /* skip unknown ids */
+      }
+    }
+  } else body.refPapers = undefined;
 
   const { system, prompt } = buildPrompt(body, pages);
   const encoder = new TextEncoder();
