@@ -5,7 +5,7 @@
   "description": "Eclipse: a local PDF paper reader with AI explain, translate, summary and chat via Claude Code or Codex",
   "license": "MIT",
   "engines": {
-    "node": ">=24"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
@@ -14,7 +14,10 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "check": "npm run lint && npm run typecheck && npm run build",
-    "postinstall": "node scripts/copy-pdf-worker.mjs"
+    "postinstall": "node scripts/check-node.mjs && node scripts/copy-pdf-worker.mjs",
+    "predev": "node scripts/check-node.mjs",
+    "prebuild": "node scripts/check-node.mjs",
+    "prestart": "node scripts/check-node.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

@@ -13,7 +13,7 @@ npm run dev
 
 필요한 것:
 
-- Node.js 24+
+- Node.js 22.12 이상 (권장 24) — 터미널에서 `node -v` 로 확인
 - 이 컴퓨터에 설치된 Claude Code 또는 Codex 중 하나 이상
   - Claude Code: `npm install -g @anthropic-ai/claude-code`
   - Codex: `npm install -g @openai/codex`
