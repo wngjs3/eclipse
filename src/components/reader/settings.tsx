@@ -3,6 +3,9 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { Effort, HighlightColor, Provider } from "@/lib/reader/types";
 
+/** dual = translated page beside the original, only = translated pages, side = sentence-linked text. */
+export type TranslateLayout = "dual" | "only" | "side";
+
 export interface ReaderSettings {
   provider: Provider;
   claudeModel: string; // "" = newest (server picks Opus 5.5)
@@ -19,7 +22,7 @@ export interface ReaderSettings {
   autoTranslate: boolean; // translate pages automatically as they come into view (translation mode)
   lastHighlightColor: HighlightColor;
   autoHighlight: boolean;
-  translateLayout: "side" | "overlay";
+  translateLayout: TranslateLayout;
   /** Separate engine for translation; provider "" = same as the main AI model. */
   translateProvider: Provider | "";
   translateModel: string; // "" = newest for that provider
@@ -56,7 +59,7 @@ const DEFAULTS: ReaderSettings = {
   autoTranslate: false,
   lastHighlightColor: "yellow",
   autoHighlight: false,
-  translateLayout: "side",
+  translateLayout: "dual",
   translateProvider: "",
   translateModel: "",
   translateEffort: "",

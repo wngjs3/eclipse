@@ -95,6 +95,7 @@ function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; pro
           "Rules: keep reading order; cover all body text, captions and footnotes; skip running headers, footers and page numbers.",
           "In \"s\", copy the words exactly as they appear in the page text (you may join a line-broken word and collapse whitespace). Do not paraphrase \"s\".",
           "In \"t\", keep math as LaTeX ($...$), citation markers like [12], and symbols unchanged. Escape quotes properly so every line is valid JSON.",
+          "Write \"t\" as natural, concise prose (the translation is also typeset in place of the original, so keep it about as long as the source). Add the original English term in parentheses only the first time a key technical term appears on the page; keep names, model names, datasets and acronyms as they are.",
           `\n<page number="${req.page}">\n${pages[(req.page ?? 1) - 1] ?? ""}\n</page>`,
         ].join("\n"),
       };

@@ -11,16 +11,25 @@ import type { Source } from "./sources";
 const PROTECT = /(`[^`]*`|\$\$[\s\S]*?\$\$|\$[^$\n]*\$)/;
 
 /** "(p. 4)", "p.4", "pp. 3–5" → page links, and "[3]" → source links (outside code and math). */
-function linkify(md: string, pages: boolean, sources?: Map<number, Source>): string {
+function linkify(
+  md: string,
+  pages: boolean,
+  sources?: Map<number, Source>,
+): string {
   return md
     .split(PROTECT)
     .map((part, i) => {
       if (i % 2 === 1) return part;
       let out = part;
       if (sources?.size)
-        out = out.replace(/\[(\d{1,3})\](?!\()/g, (m, n: string) => (sources.has(Number(n)) ? `[\\[${n}\\]](#eclipse-src-${n})` : m));
+        out = out.replace(/\[(\d{1,3})\](?!\()/g, (m, n: string) =>
+          sources.has(Number(n)) ? `[\\[${n}\\]](#eclipse-src-${n})` : m,
+        );
       if (pages)
-        out = out.replace(/\b(pp?\.)\s?(\d{1,4})(?:\s?[–-]\s?(\d{1,4}))?\b/g, (m, _p, a: string) => `[${m}](#eclipse-page-${a})`);
+        out = out.replace(
+          /\b(pp?\.)\s?(\d{1,4})(?:\s?[–-]\s?(\d{1,4}))?\b/g,
+          (m, _p, a: string) => `[${m}](#eclipse-page-${a})`,
+        );
       return out;
     })
     .join("");
@@ -57,7 +66,12 @@ export function Markdown({
                       <button
                         type="button"
                         data-source={src[1]}
-                        onClick={(e) => onSource(sources.get(Number(src[1]))!, e.currentTarget)}
+                        onClick={(e) =>
+                          onSource(
+                            sources.get(Number(src[1]))!,
+                            e.currentTarget,
+                          )
+                        }
                         className="mx-px align-baseline text-[0.85em] font-medium text-blue-600 hover:underline"
                       >
                         [{src[1]}]
@@ -65,7 +79,12 @@ export function Markdown({
                     );
                   if (pg && onPage)
                     return (
-                      <button type="button" data-page-link={pg[1]} onClick={() => onPage(Number(pg[1]))} className="font-medium text-violet-700 hover:underline">
+                      <button
+                        type="button"
+                        data-page-link={pg[1]}
+                        onClick={() => onPage(Number(pg[1]))}
+                        className="font-medium text-violet-700 hover:underline"
+                      >
                         {c}
                       </button>
                     );
@@ -85,12 +104,35 @@ export function Markdown({
   );
 }
 
-const inlineComponents = { p: ({ children }: { children?: React.ReactNode }) => <>{children}</> };
+const inlineComponents = {
+  p: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+};
 
 /** A sentence of Markdown (with math) rendered inline, without a wrapping paragraph. */
 export function InlineMarkdown({ children }: { children: string }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]} components={inlineComponents}>
+    <ReactMarkdown
+      remarkPlugins={[remarkMath]}
+      rehypePlugins={[rehypeKatex]}
+      components={inlineComponents}
+      // A translated sentence like "1. ..." must not turn into a list inside a paragraph.
+      disallowedElements={[
+        "ol",
+        "ul",
+        "li",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "blockquote",
+        "pre",
+        "table",
+        "hr",
+      ]}
+      unwrapDisallowed
+    >
       {children}
     </ReactMarkdown>
   );

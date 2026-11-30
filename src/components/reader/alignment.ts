@@ -79,6 +79,12 @@ const normalize = (s: string) =>
 
 /** Character range of `sentence` in the page index (exact, else anchored on its start and end). */
 export function findSentence(index: PageIndex, sentence: string, from = 0): [number, number] | null {
+  return findInNorm(index.norm, sentence, from);
+}
+
+/** Same search on any normalized page string (e.g. one built from pdf.js text content). */
+export function findInNorm(norm: string, sentence: string, from = 0): [number, number] | null {
+  const index = { norm };
   const s = normalize(sentence);
   if (s.length < 2) return null;
   let at = index.norm.indexOf(s, from);

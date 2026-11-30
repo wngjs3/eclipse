@@ -5,7 +5,6 @@ import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Highlight } from "@/lib/reader/types";
 import { HIGHLIGHT_COLORS } from "./highlights";
 import { AUTO_STYLE, type AutoRects } from "./useAutoHighlights";
-import { OverlayBlock, type OverlayBox } from "./TranslationOverlay";
 
 export interface PageSize {
   width: number; // PDF points at scale 1
@@ -38,8 +37,6 @@ interface Props {
   autoRects?: AutoRects[];
   /** Layer drawn above the text (freehand drawing). */
   overlay?: React.ReactNode;
-  /** Translation laid over the source text ("원문 위에" translation view). */
-  translationBoxes?: OverlayBox[];
   onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
   /** Extra UI attached to the page (e.g. the floating translate tab on its right edge). */
   aside?: React.ReactNode;
@@ -47,7 +44,7 @@ interface Props {
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, flashRects, searchRects, autoRects, overlay, translationBoxes, onCapture, registerEl, aside }: Props) {
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, flashRects, searchRects, autoRects, overlay, onCapture, registerEl, aside }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -230,13 +227,6 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
             />
           ))}
       <div ref={textRef} className="textLayer" />
-      {translationBoxes && (
-        <div className="absolute inset-0 z-[2]" data-translation-overlay>
-          {translationBoxes.map((b, i) => (
-            <OverlayBlock key={i} box={b} pageHeightPx={cssH} />
-          ))}
-        </div>
-      )}
       {overlay}
       {aside}
       {rendered !== scale && (
