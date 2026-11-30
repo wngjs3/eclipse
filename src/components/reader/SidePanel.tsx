@@ -8,7 +8,6 @@ import {
   Copy,
   Highlighter,
   History,
-  Languages,
   Loader2,
   MessageSquare,
   PanelBottom,
@@ -21,19 +20,18 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import type { ChatMessage, ExplanationEntry, Highlight, Keyword, ReferenceList } from "@/lib/reader/types";
+import type { ExplanationEntry, Highlight, ReferenceList } from "@/lib/reader/types";
 import { CitationCard, refKey } from "./CitationCard";
-import { api, streamAi } from "./client-api";
 import { HIGHLIGHT_COLORS } from "./highlights";
 import { Markdown } from "./Markdown";
-import { engineFor, useSettings } from "./settings";
+import { formatMathForCopy, useSettings } from "./settings";
+import type { ChatState, SummaryState } from "./usePanelState";
 
-export type PanelTab = "summary" | "chat" | "translate" | "notes" | "references" | "history";
+export type PanelTab = "summary" | "chat" | "notes" | "references" | "history";
 
 export const PANEL_TABS: { id: PanelTab; label: string; icon: typeof Sparkles }[] = [
   { id: "summary", label: "요약", icon: Sparkles },
   { id: "chat", label: "채팅", icon: MessageSquare },
-  { id: "translate", label: "페이지 번역", icon: Languages },
   { id: "notes", label: "주석", icon: Highlighter },
   { id: "references", label: "참고문헌", icon: BookMarked },
   { id: "history", label: "기록", icon: History },
@@ -51,8 +49,8 @@ interface Props {
   onJump: (page: number) => void;
   chatSeed: string | null;
   onChatSeedUsed: () => void;
-  pendingTranslate: number | null; // page the toolbar asked to translate
-  onTranslateHandled: () => void;
+  summaryState: SummaryState;
+  chatState: ChatState;
   highlights: Highlight[];
   onUpdateHighlight: (id: string, patch: Partial<Highlight>) => void;
   onDeleteHighlight: (id: string) => void;
@@ -103,7 +101,6 @@ export function SidePanel(props: Props) {
       <div className="min-h-0 flex-1">
         {tab === "summary" && <SummaryTab {...props} />}
         {tab === "chat" && <ChatTab {...props} />}
-        {tab === "translate" && <TranslateTab {...props} />}
         {tab === "notes" && <NotesTab {...props} />}
         {tab === "references" && <ReferencesTab {...props} />}
         {tab === "history" && <HistoryTab {...props} />}
@@ -122,81 +119,11 @@ function NeedsText() {
 
 // ---------- summary tab: keyword dictionary · 3-line summary · detailed summary ----------
 
-type SectionId = "keywords" | "tldr" | "summary";
-
-function parseKeywords(text: string): Keyword[] | null {
-  const start = text.indexOf("[");
-  const end = text.lastIndexOf("]");
-  if (start < 0 || end <= start) return null;
-  try {
-    const arr = JSON.parse(text.slice(start, end + 1)) as unknown;
-    if (!Array.isArray(arr)) return null;
-    return arr
-      .filter((k): k is Keyword => typeof k === "object" && k !== null && typeof (k as Keyword).term === "string")
-      .map((k) => ({ term: k.term.trim(), definition: String(k.definition ?? "").trim() }))
-      .filter((k) => k.term);
-  } catch {
-    return null;
-  }
-}
-
-function SummaryTab({ paperId, textReady }: Props) {
-  const { settings } = useSettings();
-  const [keywords, setKeywords] = useState<Keyword[] | null>(null);
-  const [tldr, setTldr] = useState<string | null>(null);
-  const [summary, setSummary] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState<Record<SectionId, boolean>>({ keywords: false, tldr: false, summary: false });
-  const [errors, setErrors] = useState<Partial<Record<SectionId, string>>>({});
+function SummaryTab({ textReady, summaryState: st }: Props) {
   const [selected, setSelected] = useState<string | null>(null);
-  const aborts = useRef<Partial<Record<SectionId, AbortController>>>({});
-
-  useEffect(() => {
-    Promise.all([
-      api.getDoc<Keyword[]>(paperId, "keywords").then((k) => setKeywords(Array.isArray(k) ? k : null)),
-      api.getDoc<{ text: string }>(paperId, "tldr").then((t) => setTldr(t?.text ?? null)),
-      api.getData.summary(paperId).then((r) => setSummary(r.summary)),
-    ])
-      .catch(() => undefined)
-      .finally(() => setLoaded(true));
-    const current = aborts.current;
-    return () => Object.values(current).forEach((a) => a?.abort());
-  }, [paperId]);
-
-  const run = async (section: SectionId) => {
-    aborts.current[section]?.abort();
-    const ac = new AbortController();
-    aborts.current[section] = ac;
-    setBusy((b) => ({ ...b, [section]: true }));
-    setErrors((e) => ({ ...e, [section]: undefined }));
-    if (section === "tldr") setTldr("");
-    if (section === "summary") setSummary("");
-    try {
-      const full = await streamAi(
-        { ...engineFor(settings), task: section, paperId, lang: settings.lang },
-        (t) => {
-          if (section === "tldr") setTldr(t);
-          if (section === "summary") setSummary(t);
-        },
-        ac.signal,
-      );
-      if (full.includes("[오류]")) throw new Error(full.replace(/[\s\S]*\[오류\]/, "").trim());
-      if (section === "keywords") {
-        const k = parseKeywords(full);
-        if (!k?.length) throw new Error("키워드를 정리하지 못했어요. 다시 생성해 주세요.");
-        setKeywords(k);
-        await api.putDoc(paperId, "keywords", k);
-      } else if (section === "tldr") await api.putDoc(paperId, "tldr", { text: full.trim() });
-      else await api.putData(paperId, "summary", { summary: full });
-    } catch (e) {
-      if (!ac.signal.aborted) setErrors((er) => ({ ...er, [section]: (e as Error).message }));
-    } finally {
-      setBusy((b) => ({ ...b, [section]: false }));
-    }
-  };
-
   if (!textReady) return <NeedsText />;
-  if (!loaded) return null;
+  if (!st.loaded) return null;
+  const { keywords, tldr, summary, busy, errors, run, stop } = st;
   const nothing = !keywords?.length && !tldr && !summary && !Object.values(busy).some(Boolean);
   if (nothing)
     return (
@@ -204,9 +131,10 @@ function SummaryTab({ paperId, textReady }: Props) {
         <p className="text-sm leading-6 text-gray-600">
           논문 전체를 읽고 <b>키워드 사전</b>, <b>3줄 요약</b>, <b>상세 요약</b>(문제·방법·결과·한계)을 만들어요. 결과는 로컬에 저장돼요.
         </p>
+        {Object.values(errors).some(Boolean) && <p className="text-xs text-red-600">{Object.values(errors).find(Boolean)}</p>}
         <button
           type="button"
-          onClick={() => (["keywords", "tldr", "summary"] as const).forEach((s) => void run(s))}
+          onClick={() => (["keywords", "tldr", "summary"] as const).forEach((x) => void run(x))}
           className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700"
         >
           <Sparkles className="size-4" /> 요약 생성
@@ -223,7 +151,7 @@ function SummaryTab({ paperId, textReady }: Props) {
         error={errors.keywords}
         copyText={keywords?.map((k) => `${k.term}: ${k.definition}`).join("\n")}
         onRegenerate={() => void run("keywords")}
-        onStop={() => aborts.current.keywords?.abort()}
+        onStop={() => stop("keywords")}
         empty={!keywords?.length}
       >
         <div className="flex flex-wrap gap-1.5">
@@ -253,7 +181,7 @@ function SummaryTab({ paperId, textReady }: Props) {
         error={errors.tldr}
         copyText={tldr ?? undefined}
         onRegenerate={() => void run("tldr")}
-        onStop={() => aborts.current.tldr?.abort()}
+        onStop={() => stop("tldr")}
         empty={!tldr}
       >
         <Markdown className={cn("text-[14px]", busy.tldr && "reader-caret")}>{tldr ?? ""}</Markdown>
@@ -264,7 +192,7 @@ function SummaryTab({ paperId, textReady }: Props) {
         error={errors.summary}
         copyText={summary ?? undefined}
         onRegenerate={() => void run("summary")}
-        onStop={() => aborts.current.summary?.abort()}
+        onStop={() => stop("summary")}
         empty={!summary}
       >
         <Markdown className={cn(busy.summary && "reader-caret")}>{summary ?? ""}</Markdown>
@@ -295,6 +223,7 @@ function Section({
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const { settings } = useSettings();
   const [overflow, setOverflow] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
@@ -327,7 +256,7 @@ function Section({
                   type="button"
                   title="복사"
                   onClick={() =>
-                    void navigator.clipboard.writeText(copyText).then(() => {
+                    void navigator.clipboard.writeText(formatMathForCopy(copyText, settings.mathCopy)).then(() => {
                       setCopied(true);
                       setTimeout(() => setCopied(false), 1200);
                     })
@@ -491,68 +420,20 @@ function ReferencesTab({ paperId, references, refSummaries, onRefSummary, textRe
   );
 }
 
-function ChatTab({ paperId, textReady, page, chatSeed, onChatSeedUsed }: Props) {
-  const { settings } = useSettings();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+function ChatTab({ textReady, page, chatSeed, onChatSeedUsed, chatState: chat }: Props) {
   const endRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    api.getData.chat(paperId).then(setMessages).catch(() => undefined);
-    return () => abortRef.current?.abort();
-  }, [paperId]);
+  const { messages, input, setInput, busy, send, stop, clear } = chat;
 
   useEffect(() => {
     if (chatSeed) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- seeded from a selection in the viewer
       setInput(`"${chatSeed}"\n\n`);
       onChatSeedUsed();
     }
-  }, [chatSeed, onChatSeedUsed]);
+  }, [chatSeed, onChatSeedUsed, setInput]);
 
   useEffect(() => {
     void endRef.current?.scrollIntoView({ block: "end" });
   }, [messages]);
-
-  const send = async () => {
-    const q = input.trim();
-    if (!q || busy) return;
-    const now = new Date().toISOString();
-    const base: ChatMessage[] = [...messages, { role: "user", content: q, createdAt: now }];
-    setMessages([...base, { role: "assistant", content: "", createdAt: now }]);
-    setInput("");
-    setBusy(true);
-    const ac = new AbortController();
-    abortRef.current = ac;
-    let answer = "";
-    try {
-      answer = await streamAi(
-        {
-          ...engineFor(settings),
-          task: "chat",
-          paperId,
-          page,
-          question: q,
-          history: messages.map(({ role, content }) => ({ role, content })),
-          lang: settings.lang,
-        },
-        (t) => {
-          answer = t;
-          setMessages([...base, { role: "assistant", content: t, createdAt: now }]);
-        },
-        ac.signal,
-      );
-    } catch (e) {
-      if (!ac.signal.aborted) answer = `[오류] ${(e as Error).message}`;
-    } finally {
-      setBusy(false);
-      const final: ChatMessage[] = [...base, { role: "assistant", content: answer || "(중지됨)", createdAt: now }];
-      setMessages(final);
-      void api.putData(paperId, "chat", final).catch(() => undefined);
-    }
-  };
 
   if (!textReady) return <NeedsText />;
   return (
@@ -561,14 +442,14 @@ function ChatTab({ paperId, textReady, page, chatSeed, onChatSeedUsed }: Props) 
         {messages.length === 0 && (
           <div className="space-y-2 py-4 text-sm text-gray-500">
             <p>논문 내용에 대해 무엇이든 물어보세요. 답변은 페이지 번호와 함께 논문을 근거로 합니다.</p>
-            {["이 논문의 핵심 기여를 3줄로", "실험 설정과 데이터셋은?", "이 방법의 한계는?"].map((s) => (
+            {["이 논문의 핵심 기여를 3줄로", "실험 설정과 데이터셋은?", "이 방법의 한계는?"].map((q) => (
               <button
-                key={s}
+                key={q}
                 type="button"
-                onClick={() => setInput(s)}
+                onClick={() => setInput(q)}
                 className="mr-2 rounded-full border border-gray-200 px-3 py-1 text-xs text-gray-600 hover:bg-gray-50"
               >
-                {s}
+                {q}
               </button>
             ))}
           </div>
@@ -598,7 +479,7 @@ function ChatTab({ paperId, textReady, page, chatSeed, onChatSeedUsed }: Props) 
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void send();
+                void send(input, page);
               }
             }}
             rows={Math.min(6, Math.max(1, input.split("\n").length))}
@@ -606,14 +487,14 @@ function ChatTab({ paperId, textReady, page, chatSeed, onChatSeedUsed }: Props) 
             className="max-h-40 flex-1 resize-none bg-transparent text-sm outline-none"
           />
           {busy ? (
-            <button type="button" aria-label="중지" onClick={() => abortRef.current?.abort()} className="rounded-lg bg-gray-200 p-1.5">
+            <button type="button" aria-label="중지" onClick={stop} className="rounded-lg bg-gray-200 p-1.5">
               <Square className="size-4" />
             </button>
           ) : (
             <button
               type="button"
               aria-label="전송"
-              onClick={() => void send()}
+              onClick={() => void send(input, page)}
               disabled={!input.trim()}
               className="rounded-lg bg-violet-600 p-1.5 text-white disabled:opacity-40"
             >
@@ -622,14 +503,7 @@ function ChatTab({ paperId, textReady, page, chatSeed, onChatSeedUsed }: Props) 
           )}
         </div>
         {messages.length > 0 && !busy && (
-          <button
-            type="button"
-            onClick={() => {
-              setMessages([]);
-              void api.putData(paperId, "chat", []);
-            }}
-            className="mt-2 text-xs text-gray-400 hover:text-gray-600"
-          >
+          <button type="button" onClick={clear} className="mt-2 text-xs text-gray-400 hover:text-gray-600">
             대화 지우기
           </button>
         )}
@@ -638,114 +512,6 @@ function ChatTab({ paperId, textReady, page, chatSeed, onChatSeedUsed }: Props) 
   );
 }
 
-function TranslateTab({ paperId, textReady, page, numPages, onJump, pendingTranslate, onTranslateHandled }: Props) {
-  const { settings } = useSettings();
-  const [all, setAll] = useState<Record<string, string>>({});
-  const [busyPage, setBusyPage] = useState<number | null>(null);
-  const [live, setLive] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const allRef = useRef<Record<string, string>>({});
-
-  useEffect(() => {
-    api.getData
-      .translations(paperId)
-      .then((t) => {
-        allRef.current = t;
-        setAll(t);
-      })
-      .catch(() => undefined);
-    return () => abortRef.current?.abort();
-  }, [paperId]);
-
-  const translate = async (p: number) => {
-    abortRef.current?.abort();
-    const ac = new AbortController();
-    abortRef.current = ac;
-    setBusyPage(p);
-    setLive("");
-    setError(null);
-    try {
-      const full = await streamAi(
-        { ...engineFor(settings), task: "translate-page", paperId, page: p, lang: settings.lang },
-        setLive,
-        ac.signal,
-      );
-      if (!full.includes("[오류]")) {
-        const next = { ...allRef.current, [p]: full };
-        allRef.current = next;
-        setAll(next);
-        void api.putData(paperId, "translations", next).catch(() => undefined);
-      } else setError(full.replace("[오류]", "").trim());
-    } catch (e) {
-      if (!ac.signal.aborted) setError((e as Error).message);
-    } finally {
-      if (abortRef.current === ac) setBusyPage(null);
-    }
-  };
-
-  useEffect(() => {
-    if (pendingTranslate === null || !textReady) return;
-    const target = pendingTranslate;
-    const t = setTimeout(() => {
-      onTranslateHandled();
-      if (!allRef.current[target]) void translate(target);
-    }, 0);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only react to explicit requests
-  }, [pendingTranslate, textReady]);
-
-  if (!textReady) return <NeedsText />;
-  const text = busyPage === page ? live : all[page];
-  return (
-    <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-gray-100 px-4 py-2 text-sm">
-        <span className="font-semibold">
-          {page} / {numPages} 페이지
-        </span>
-        <div className="ml-auto flex gap-1">
-          <button type="button" disabled={page <= 1} onClick={() => onJump(page - 1)} className="rounded-md px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-40">
-            이전
-          </button>
-          <button type="button" disabled={page >= numPages} onClick={() => onJump(page + 1)} className="rounded-md px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-40">
-            다음
-          </button>
-        </div>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {text ? (
-          <Markdown className={busyPage === page ? "reader-caret" : undefined}>{text}</Markdown>
-        ) : busyPage === page ? (
-          <p className="flex items-center gap-2 text-sm text-gray-500">
-            <Loader2 className="size-4 animate-spin" /> {page}페이지 번역 중…
-          </p>
-        ) : (
-          <div className="flex flex-col items-start gap-3 py-6">
-            <p className="text-sm text-gray-600">지금 보고 있는 페이지를 {settings.lang}(으)로 번역합니다. 번역은 저장돼서 다시 열어도 남아 있어요.</p>
-            <button
-              type="button"
-              onClick={() => void translate(page)}
-              className="flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700"
-            >
-              <Languages className="size-4" /> {page}페이지 번역
-            </button>
-          </div>
-        )}
-        {busyPage !== null && busyPage !== page && (
-          <p className="mt-3 text-xs text-gray-400">{busyPage}페이지 번역 진행 중…</p>
-        )}
-        {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
-      </div>
-      {all[page] && busyPage !== page && (
-        <div className="flex shrink-0 justify-end border-t border-gray-100 px-4 py-2">
-          <button type="button" onClick={() => void translate(page)} className="flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800">
-            <RefreshCw className="size-3" /> 다시 번역
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
 
 const KIND_LABEL = { explain: "설명", translate: "번역", figure: "그림·수식" } as const;
 

@@ -3,6 +3,7 @@
 import { Copy, Languages, Loader2, ScanSearch, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "./Markdown";
+import { formatMathForCopy, useSettings } from "./settings";
 
 export interface CardState {
   id: string;
@@ -23,6 +24,7 @@ const ICONS = { explain: Sparkles, translate: Languages, figure: ScanSearch } as
 /** Floating result card next to the selection / captured region. */
 export function AnswerCard({ card, onClose, onStop }: { card: CardState; onClose: () => void; onStop: () => void }) {
   const [copied, setCopied] = useState(false);
+  const { settings } = useSettings();
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     void ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -50,7 +52,7 @@ export function AnswerCard({ card, onClose, onStop }: { card: CardState; onClose
               type="button"
               aria-label="복사"
               onClick={() => {
-                void navigator.clipboard.writeText(card.answer).then(() => {
+                void navigator.clipboard.writeText(formatMathForCopy(card.answer, settings.mathCopy)).then(() => {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 1200);
                 });

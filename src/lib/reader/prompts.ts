@@ -34,7 +34,26 @@ const BASE = (lang: string) =>
     "Do not invent content that is not supported by the paper; say so when the paper does not answer something.",
   ].join("\n");
 
+/** Adds the user's personal prompts (from settings) to the system prompt for the matching task. */
 export function buildPrompt(req: AiRequest, pages: string[]): { system: string; prompt: string } {
+  const out = buildBasePrompt(req, pages);
+  const c = req.custom ?? {};
+  const clip = (v?: string) => (v ?? "").trim().slice(0, 4000);
+  const perTask: Partial<Record<AiRequest["task"], string>> = {
+    explain: clip(c.explain),
+    figure: clip(c.explain),
+    keywords: clip(c.keywords),
+    tldr: clip(c.tldr),
+    summary: clip(c.summary),
+  };
+  const extra = [clip(c.system), perTask[req.task] ?? ""].filter(Boolean);
+  if (extra.length) {
+    out.system += `\n\nThe reader's personal preferences (follow them unless they conflict with the rules above):\n${extra.join("\n")}`;
+  }
+  return out;
+}
+
+function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; prompt: string } {
   const lang = req.lang?.trim() || "한국어";
   const system = BASE(lang);
   const sel = (req.text ?? "").trim();

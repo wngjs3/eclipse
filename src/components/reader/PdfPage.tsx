@@ -27,11 +27,13 @@ interface Props {
   highlights: Highlight[];
   activeHighlight: string | null;
   onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
+  /** Extra UI attached to the page (e.g. the floating translate tab on its right edge). */
+  aside?: React.ReactNode;
   registerEl: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, onCapture, registerEl }: Props) {
+export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, onCapture, registerEl, aside }: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
@@ -170,6 +172,7 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
             />
           ))}
       <div ref={textRef} className="textLayer" />
+      {aside}
       {rendered !== scale && (
         <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400">{pageNumber}</div>
       )}

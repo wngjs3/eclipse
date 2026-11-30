@@ -5,9 +5,17 @@ import { looksLikePaper } from "./shared.js";
 
 const DEFAULT_SERVER = "http://127.0.0.1:3000";
 
+// "Only while reading now" auto-open lives in session storage (cleared when Chrome quits).
+chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" });
+
 async function settings() {
   const s = await chrome.storage.local.get({ server: DEFAULT_SERVER, autoOpen: false });
-  return { server: String(s.server || DEFAULT_SERVER).replace(/\/+$/, ""), autoOpen: !!s.autoOpen };
+  const sess = await chrome.storage.session.get({ autoOpenSession: false }).catch(() => ({ autoOpenSession: false }));
+  return {
+    server: String(s.server || DEFAULT_SERVER).replace(/\/+$/, ""),
+    autoOpen: !!s.autoOpen || !!sess.autoOpenSession,
+    autoOpenScope: s.autoOpen ? "always" : sess.autoOpenSession ? "session" : "off",
+  };
 }
 
 async function serverUp(server) {
@@ -115,7 +123,14 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "import") {
-    importToEclipse(msg.url, { tabId: msg.tabId, replaceTab: !!msg.replaceTab }).then(sendResponse);
+    // From the popup the tab is passed in; from the in-PDF button it is the sender's tab.
+    const tabId = msg.tabId ?? _sender?.tab?.id;
+    if (msg.auto) {
+      // Auto-open from the in-PDF script; skip if onUpdated already handled this tab/URL.
+      if (handled.get(tabId) === msg.url) return false;
+      handled.set(tabId, msg.url);
+    }
+    importToEclipse(msg.url, { tabId, replaceTab: !!msg.replaceTab }).then(sendResponse);
     return true;
   }
   if (msg?.type === "status") {
@@ -140,3 +155,29 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => handled.delete(tabId));
+
+// ----- settings from the Eclipse app (Settings → 기본 설정) -----
+
+chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) => {
+  // Only the local Eclipse app is allowed (also enforced by externally_connectable).
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(sender.url ?? "")) return false;
+  if (msg?.type === "get-settings") {
+    Promise.all([settings(), chrome.storage.local.get({ showButton: true })]).then(([s, b]) =>
+      sendResponse({ installed: true, version: chrome.runtime.getManifest().version, autoOpenScope: s.autoOpenScope, showButton: b.showButton }),
+    );
+    return true;
+  }
+  if (msg?.type === "set-auto-open") {
+    const scope = msg.scope; // "off" | "session" | "always"
+    Promise.all([
+      chrome.storage.local.set({ autoOpen: scope === "always" }),
+      chrome.storage.session.set({ autoOpenSession: scope === "session" }),
+    ]).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  if (msg?.type === "set-show-button") {
+    chrome.storage.local.set(msg.value ? { showButton: true, hiddenSites: [] } : { showButton: false }).then(() => sendResponse({ ok: true }));
+    return true;
+  }
+  return false;
+});

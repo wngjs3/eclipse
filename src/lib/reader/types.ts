@@ -56,6 +56,8 @@ export interface AiRequest {
   history?: { role: "user" | "assistant"; content: string }[];
   image?: string; // data:image/png;base64,...
   lang?: string; // target language, e.g. "한국어"
+  /** Personal instructions from settings (each ≤ 4000 chars). */
+  custom?: { system?: string; explain?: string; keywords?: string; tldr?: string; summary?: string };
 }
 
 export interface ModelOption {

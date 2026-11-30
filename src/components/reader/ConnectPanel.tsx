@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ConnectState, Effort, Provider } from "@/lib/reader/types";
 import { api } from "./client-api";
-import { useSettings } from "./settings";
+import { themeProps, useSettings } from "./settings";
 
 const NAMES: Record<Provider, { title: string; sub: string; install: string }> = {
   claude: { title: "Claude Code", sub: "Claude 구독(Pro·Max) 계정으로 사용", install: "npm install -g @anthropic-ai/claude-code" },
@@ -74,6 +74,7 @@ export function ConnectPanel({ onClose, conn }: { onClose: () => void; conn: Ret
       <div
         role="dialog"
         aria-label="AI 연동"
+        {...themeProps(settings)}
         className="reader-root w-full max-w-2xl rounded-2xl bg-white shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
       >

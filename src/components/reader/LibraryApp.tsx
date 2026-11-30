@@ -9,7 +9,7 @@ import type { PaperMeta } from "@/lib/reader/types";
 import { api } from "./client-api";
 import { EclipseLogo } from "./EclipseLogo";
 import { ProviderControls } from "./ProviderControls";
-import { SettingsProvider } from "./settings";
+import { SettingsProvider, themeProps, useSettings } from "./settings";
 import "./reader.css";
 
 export function LibraryApp() {
@@ -22,6 +22,7 @@ export function LibraryApp() {
 
 function Library() {
   const router = useRouter();
+  const { settings } = useSettings();
   const [papers, setPapers] = useState<PaperMeta[] | null>(null);
   const [query, setQuery] = useState("");
   const [url, setUrl] = useState("");
@@ -74,6 +75,7 @@ function Library() {
 
   return (
     <div
+      {...themeProps(settings)}
       className="reader-root min-h-dvh bg-[#f7f8fa]"
       onDragOver={(e) => {
         e.preventDefault();

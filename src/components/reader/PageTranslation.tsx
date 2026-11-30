@@ -1,0 +1,269 @@
+"use client";
+
+import { Languages, Loader2, Play, RefreshCw, Square, Type, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
+import { api, streamAi } from "./client-api";
+import { Markdown } from "./Markdown";
+import { engineFor, type ReaderSettings } from "./settings";
+
+export interface Batch {
+  running: boolean;
+  done: number;
+  total: number;
+}
+
+/** Page translations: stored per paper, streamed per page, with an "all pages" queue. */
+export function usePageTranslations(paperId: string, settings: ReaderSettings) {
+  const [saved, setSaved] = useState<Record<string, string>>({});
+  const savedRef = useRef<Record<string, string>>({});
+  const [live, setLive] = useState<Record<number, string>>({});
+  const [busy, setBusy] = useState<Set<number>>(new Set());
+  const [errors, setErrors] = useState<Record<number, string>>({});
+  const [batch, setBatch] = useState<Batch | null>(null);
+  const aborts = useRef(new Map<number, AbortController>());
+  const settingsRef = useRef(settings);
+  const stopBatch = useRef(false);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    api.getData
+      .translations(paperId)
+      .then((t) => {
+        savedRef.current = t;
+        setSaved(t);
+      })
+      .catch(() => undefined);
+    const current = aborts.current;
+    return () => current.forEach((a) => a.abort());
+  }, [paperId]);
+
+  const translate = useCallback(
+    async (page: number) => {
+      aborts.current.get(page)?.abort();
+      const ac = new AbortController();
+      aborts.current.set(page, ac);
+      setBusy((b) => new Set(b).add(page));
+      setErrors((e) => ({ ...e, [page]: "" }));
+      setLive((l) => ({ ...l, [page]: "" }));
+      const s = settingsRef.current;
+      try {
+        const full = await streamAi(
+          { ...engineFor(s), task: "translate-page", paperId, page, lang: s.lang },
+          (t) => setLive((l) => ({ ...l, [page]: t })),
+          ac.signal,
+        );
+        if (full.includes("[오류]")) throw new Error(full.replace(/[\s\S]*\[오류\]/, "").trim());
+        const next = { ...savedRef.current, [page]: full };
+        savedRef.current = next;
+        setSaved(next);
+        await api.putData(paperId, "translations", next).catch(() => undefined);
+        return true;
+      } catch (e) {
+        if (!ac.signal.aborted) setErrors((er) => ({ ...er, [page]: (e as Error).message }));
+        return false;
+      } finally {
+        aborts.current.delete(page);
+        setBusy((b) => {
+          const n = new Set(b);
+          n.delete(page);
+          return n;
+        });
+        setLive((l) => {
+          const n = { ...l };
+          delete n[page];
+          return n;
+        });
+      }
+    },
+    [paperId],
+  );
+
+  /** Translates every page that has no translation yet, two at a time, in reading order. */
+  const translateAll = useCallback(
+    async (numPages: number, startAt = 1) => {
+      const order = Array.from({ length: numPages }, (_, i) => ((startAt - 1 + i) % numPages) + 1);
+      const todo = order.filter((p) => !savedRef.current[p]);
+      stopBatch.current = false;
+      setBatch({ running: true, done: numPages - todo.length, total: numPages });
+      let next = 0;
+      const worker = async () => {
+        while (!stopBatch.current && next < todo.length) {
+          const p = todo[next++];
+          await translate(p);
+          setBatch((b) => (b ? { ...b, done: b.done + 1 } : b));
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      setBatch((b) => (b ? { ...b, running: false } : b));
+    },
+    [translate],
+  );
+
+  const stopAll = useCallback(() => {
+    stopBatch.current = true;
+    aborts.current.forEach((a) => a.abort());
+    setBatch((b) => (b ? { ...b, running: false } : b));
+  }, []);
+
+  return { saved, live, busy, errors, batch, translate, translateAll, stopAll };
+}
+
+const FONT_SIZES = [14, 16, 18];
+
+/** Translation shown next to its page, the same height as the page. */
+export function TranslationPane({
+  page,
+  numPages,
+  width,
+  height,
+  text,
+  busy,
+  error,
+  batch,
+  fontSize,
+  onTranslate,
+  onTranslateAll,
+  onStopAll,
+  onFontSize,
+  onClose,
+}: {
+  page: number;
+  numPages: number;
+  width: number;
+  height: number;
+  text: string | undefined;
+  busy: boolean;
+  error: string | undefined;
+  batch: Batch | null;
+  fontSize: number;
+  onTranslate: () => void;
+  onTranslateAll: () => void;
+  onStopAll: () => void;
+  onFontSize: (size: number) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="flex shrink-0 flex-col overflow-hidden rounded-sm bg-white shadow-[0_0_0_1px_rgb(0_0_0/0.06),0_2px_8px_rgb(0_0_0/0.06)]"
+      style={{ width, height }}
+      data-translation-page={page}
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-gray-100 px-3 py-2">
+        <AllPagesChip batch={batch} onStart={onTranslateAll} onStop={onStopAll} />
+        <span className="mx-auto text-sm font-semibold tabular-nums">
+          {page} / {numPages}
+        </span>
+        <button
+          type="button"
+          title="다시 번역"
+          disabled={busy}
+          onClick={onTranslate}
+          className="rounded-lg border border-gray-200 p-1.5 text-gray-500 hover:bg-gray-50 disabled:opacity-40"
+        >
+          <RefreshCw className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          title="글자 크기"
+          onClick={() => onFontSize(FONT_SIZES[(FONT_SIZES.indexOf(fontSize) + 1) % FONT_SIZES.length])}
+          className="rounded-lg border border-gray-200 p-1.5 text-gray-500 hover:bg-gray-50"
+        >
+          <Type className="size-3.5" />
+        </button>
+        <button type="button" title="번역 닫기" onClick={onClose} className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100">
+          <X className="size-4" />
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4" style={{ fontSize }}>
+        {text ? (
+          <Markdown className={cn("reader-translation", busy && "reader-caret")}>{text}</Markdown>
+        ) : busy ? (
+          <p className="flex items-center gap-2 text-sm text-gray-500">
+            <Loader2 className="size-4 animate-spin" /> {page}페이지 번역 중…
+          </p>
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+            <Languages className="size-7 text-gray-300" />
+            <p className="text-sm text-gray-500">이 페이지는 아직 번역하지 않았어요.</p>
+            <button
+              type="button"
+              onClick={onTranslate}
+              className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700"
+            >
+              {page}페이지 번역
+            </button>
+          </div>
+        )}
+        {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+function AllPagesChip({ batch, onStart, onStop }: { batch: Batch | null; onStart: () => void; onStop: () => void }) {
+  if (batch?.running)
+    return (
+      <button
+        type="button"
+        onClick={onStop}
+        title="모든 페이지 번역 중지"
+        className="flex items-center gap-1.5 rounded-md bg-violet-50 px-2 py-1 text-[11px] font-semibold text-violet-700"
+      >
+        <Loader2 className="size-3 animate-spin" /> 모든 페이지 {batch.done}/{batch.total}
+        <Square className="size-3" />
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      onClick={onStart}
+      title="번역 안 된 모든 페이지를 차례로 번역"
+      className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-gray-500 hover:bg-gray-50"
+    >
+      모든 페이지
+      <span className="flex items-center gap-0.5 rounded bg-gray-900 px-1.5 py-0.5 font-semibold text-white">
+        <Play className="size-2.5 fill-white" /> 시작
+      </span>
+    </button>
+  );
+}
+
+/** Small tab on a page's right edge (outside translation mode): translate this page / all pages. */
+export function PageSideTab({ onTranslatePage, onTranslateAll, batch }: { onTranslatePage: () => void; onTranslateAll: () => void; batch: Batch | null }) {
+  return (
+    <div
+      data-popup
+      className="absolute top-3 left-full ml-2 flex w-[60px] flex-col items-center gap-1 rounded-xl border border-gray-200 bg-white py-2 text-center shadow-sm"
+      onMouseDown={(e) => e.stopPropagation()}
+      onMouseUp={(e) => e.stopPropagation()}
+    >
+      <button type="button" onClick={onTranslatePage} className="flex flex-col items-center gap-0.5 rounded-lg px-1 py-1 hover:bg-gray-50" title="이 페이지 번역">
+        <Languages className="size-4 text-gray-700" />
+        <span className="text-[11px] leading-tight font-semibold text-gray-800">
+          페이지
+          <br />
+          번역
+        </span>
+      </button>
+      <div className="h-px w-8 bg-gray-200" />
+      <button type="button" onClick={onTranslateAll} className="flex flex-col items-center gap-0.5 rounded-lg px-1 py-1 hover:bg-gray-50" title="모든 페이지 번역">
+        <span className="text-[10px] leading-tight text-gray-500">
+          모든
+          <br />
+          페이지
+        </span>
+        {batch?.running ? (
+          <span className="text-[10px] font-semibold text-violet-700 tabular-nums">
+            {batch.done}/{batch.total}
+          </span>
+        ) : (
+          <span className="rounded bg-gray-900 px-1.5 py-0.5 text-[10px] font-semibold text-white">시작</span>
+        )}
+      </button>
+    </div>
+  );
+}

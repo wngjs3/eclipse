@@ -31,8 +31,10 @@ import { EclipseMark } from "./EclipseLogo";
 import { api, streamAi } from "./client-api";
 import { PdfPage, type PageSize, type Rect } from "./PdfPage";
 import { ProviderControls } from "./ProviderControls";
-import { engineFor, SettingsProvider, useSettings } from "./settings";
+import { engineFor, SettingsProvider, themeProps, useSettings } from "./settings";
+import { PageSideTab, TranslationPane, usePageTranslations } from "./PageTranslation";
 import { PANEL_TABS, SidePanel, type PanelTab } from "./SidePanel";
+import { useChat, useSummary } from "./usePanelState";
 import "./reader.css";
 
 const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -88,13 +90,17 @@ function Reader({ id }: { id: string }) {
   const [cards, setCards] = useState<CardState[]>([]);
   const [history, setHistory] = useState<ExplanationEntry[]>([]);
   const [chatSeed, setChatSeed] = useState<string | null>(null);
-  const [pendingTranslate, setPendingTranslate] = useState<number | null>(null);
+  const [translateMode, setTranslateMode] = useState(false);
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [hlPopover, setHlPopover] = useState<HighlightPopover | null>(null);
   const [references, setReferences] = useState<ReferenceList | null>(null);
   const [refSummaries, setRefSummaries] = useState<Record<string, string>>({});
   const [citePopover, setCitePopover] = useState<CitePopover | null>(null);
   const highlightsRef = useRef<Highlight[]>([]);
+  // Long-running work lives here (not in tabs) so it continues while switching tabs.
+  const summaryState = useSummary(id, settings, textReady);
+  const chatState = useChat(id, settings);
+  const tr = usePageTranslations(id, settings);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -194,7 +200,6 @@ function Reader({ id }: { id: string }) {
   }, [sizes, fitDone]);
 
   const clearChatSeed = useCallback(() => setChatSeed(null), []);
-  const clearPendingTranslate = useCallback(() => setPendingTranslate(null), []);
 
   // History is mirrored in a ref so saves happen outside state updaters (which may run twice in dev).
   const historyRef = useRef<ExplanationEntry[]>([]);
@@ -279,6 +284,29 @@ function Reader({ id }: { id: string }) {
     restoredRef.current = true;
     if (paper.lastPage > 1) requestAnimationFrame(() => jump(paper.lastPage, false));
   }, [fitDone, paper, jump]);
+
+  /** Fit pages to the width; in translation mode, page and translation share it. */
+  const fitScale = (twoColumns: boolean) => {
+    if (!scrollRef.current || sizes.length === 0) return scale;
+    const avail = scrollRef.current.clientWidth - 48 - (twoColumns ? 16 + 76 : 64);
+    const fit = (twoColumns ? avail / 2 : avail) / sizes[0].width;
+    return Math.round(Math.max(0.5, Math.min(2, fit)) * 100) / 100;
+  };
+  const scaleBeforeTranslate = useRef<number | null>(null);
+  const toggleTranslateMode = (on: boolean, translatePage?: number) => {
+    const current = page;
+    if (on && !translateMode) scaleBeforeTranslate.current = scale;
+    setTranslateMode(on);
+    if (on) setPanelOpen(false);
+    setCards([]);
+    setPopup(null);
+    requestAnimationFrame(() => {
+      // Entering: fit page + translation side by side. Leaving: go back to the previous zoom.
+      setScale(on ? fitScale(true) : (scaleBeforeTranslate.current ?? fitScale(false)));
+      requestAnimationFrame(() => jump(current, false));
+    });
+    if (translatePage && !tr.saved[translatePage] && !tr.busy.has(translatePage)) void tr.translate(translatePage);
+  };
 
   // Keep the current page in view when zooming.
   const zoomTo = (next: number) => {
@@ -461,7 +489,7 @@ function Reader({ id }: { id: string }) {
   );
 
   return (
-    <div className="reader-root flex h-dvh flex-col bg-[#eef0f3]">
+    <div {...themeProps(settings)} className="reader-root flex h-dvh flex-col bg-[#eef0f3]">
       {/* Toolbar */}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-gray-200 bg-white px-3">
         <Link href="/" className="flex items-center gap-2 rounded-lg px-2 py-1 text-gray-700 hover:bg-gray-100" title="라이브러리로">
@@ -526,12 +554,12 @@ function Reader({ id }: { id: string }) {
         <button
           type="button"
           disabled={!textReady}
-          onClick={() => {
-            setPanelOpen(true);
-            setTab("translate");
-            setPendingTranslate(page);
-          }}
-          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40"
+          onClick={() => toggleTranslateMode(!translateMode)}
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-40",
+            translateMode ? "bg-violet-600 text-white" : "text-gray-700 hover:bg-gray-100",
+          )}
+          title="페이지 옆에 번역을 나란히 보기"
         >
           <Languages className="size-4" />
           <span className="max-md:hidden">페이지 번역</span>
@@ -574,6 +602,7 @@ function Reader({ id }: { id: string }) {
               }}
             >
               {sizes.map((s, i) => (
+                <div key={i + 1} className="flex items-start gap-4">
                 <PdfPage
                   key={i + 1}
                   pdf={pdf}
@@ -586,7 +615,38 @@ function Reader({ id }: { id: string }) {
                   activeHighlight={hlPopover?.id ?? null}
                   onCapture={onCapture}
                   registerEl={registerEl}
+                  aside={
+                    !translateMode && textReady ? (
+                      <PageSideTab
+                        batch={tr.batch}
+                        onTranslatePage={() => toggleTranslateMode(true, i + 1)}
+                        onTranslateAll={() => {
+                          toggleTranslateMode(true);
+                          void tr.translateAll(sizes.length, i + 1);
+                        }}
+                      />
+                    ) : null
+                  }
                 />
+                {translateMode && (
+                  <TranslationPane
+                    page={i + 1}
+                    numPages={sizes.length}
+                    width={Math.floor(s.width * scale)}
+                    height={Math.floor(s.height * scale)}
+                    text={tr.live[i + 1] ?? tr.saved[i + 1]}
+                    busy={tr.busy.has(i + 1)}
+                    error={tr.errors[i + 1]}
+                    batch={tr.batch}
+                    fontSize={settings.separateTranslationSize ? settings.translationFontSize : settings.fontSize}
+                    onTranslate={() => void tr.translate(i + 1)}
+                    onTranslateAll={() => void tr.translateAll(sizes.length, i + 1)}
+                    onStopAll={tr.stopAll}
+                    onFontSize={(n) => update(settings.separateTranslationSize ? { translationFontSize: n } : { fontSize: n })}
+                    onClose={() => toggleTranslateMode(false)}
+                  />
+                )}
+                </div>
               ))}
               {popup && (
                 <div
@@ -704,8 +764,8 @@ function Reader({ id }: { id: string }) {
             onJump={(n) => jump(n)}
             chatSeed={chatSeed}
             onChatSeedUsed={clearChatSeed}
-            pendingTranslate={pendingTranslate}
-            onTranslateHandled={clearPendingTranslate}
+            summaryState={summaryState}
+            chatState={chatState}
             highlights={highlights}
             onUpdateHighlight={updateHighlight}
             onDeleteHighlight={deleteHighlight}

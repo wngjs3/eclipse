@@ -11,7 +11,23 @@ export interface ReaderSettings {
   codexEffort: Effort | "";
   lang: string;
   panelPosition: "right" | "bottom";
+  theme: "light" | "dark";
+  fontSize: number; // AI answers, summaries, chat
+  separateTranslationSize: boolean;
+  translationFontSize: number;
+  mathCopy: "bracket" | "dollar" | "none";
+  prompts: PromptPrefs;
 }
+
+export interface PromptPrefs {
+  system: string;
+  explain: string;
+  keywords: string;
+  tldr: string;
+  summary: string;
+}
+
+export const PROMPT_LIMIT = 4000;
 
 const DEFAULTS: ReaderSettings = {
   provider: "claude",
@@ -21,6 +37,12 @@ const DEFAULTS: ReaderSettings = {
   codexEffort: "",
   lang: "한국어",
   panelPosition: "right",
+  theme: "light",
+  fontSize: 15,
+  separateTranslationSize: true,
+  translationFontSize: 16,
+  mathCopy: "dollar",
+  prompts: { system: "", explain: "", keywords: "", tldr: "", summary: "" },
 };
 const KEY = "eclipse-settings";
 
@@ -31,8 +53,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(KEY);
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate from storage after mount
-      if (raw) setSettings({ ...DEFAULTS, ...(JSON.parse(raw) as Partial<ReaderSettings>) });
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<ReaderSettings>;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate from storage after mount
+        setSettings({ ...DEFAULTS, ...saved, prompts: { ...DEFAULTS.prompts, ...(saved.prompts ?? {}) } });
+      }
     } catch {
       /* storage unavailable */
     }
@@ -57,9 +82,31 @@ export function useSettings() {
   return v;
 }
 
-/** Provider, model and effort to send with an AI request. Empty values mean "newest / CLI default". */
-export function engineFor(s: ReaderSettings): { provider: Provider; model?: string; effort?: Effort } {
+/**
+ * Provider, model, effort and the user's personal prompts to send with an AI request.
+ * Empty values mean "newest / CLI default".
+ */
+export function engineFor(s: ReaderSettings): {
+  provider: Provider;
+  model?: string;
+  effort?: Effort;
+  custom?: { system?: string; explain?: string; keywords?: string; tldr?: string; summary?: string };
+} {
   const model = (s.provider === "claude" ? s.claudeModel : s.codexModel).trim() || undefined;
   const effort = (s.provider === "claude" ? s.claudeEffort : s.codexEffort) || undefined;
-  return { provider: s.provider, model, effort };
+  const custom = Object.fromEntries(Object.entries(s.prompts).filter(([, v]) => v.trim())) as ReaderSettings["prompts"];
+  return { provider: s.provider, model, effort, custom: Object.keys(custom).length ? custom : undefined };
+}
+
+/** Theme + font-size attributes for an Eclipse root element. */
+export function themeProps(s: ReaderSettings): { "data-theme": ReaderSettings["theme"]; style: React.CSSProperties } {
+  return { "data-theme": s.theme, style: { "--answer-font": `${s.fontSize}px` } as React.CSSProperties };
+}
+
+/** Converts $…$ / $$…$$ math in copied text to the delimiter style chosen in settings. */
+export function formatMathForCopy(text: string, style: ReaderSettings["mathCopy"]): string {
+  if (style === "dollar") return text;
+  const display = (m: string) => (style === "bracket" ? `\\[${m}\\]` : m);
+  const inline = (m: string) => (style === "bracket" ? `\\(${m}\\)` : m);
+  return text.replace(/\$\$([\s\S]+?)\$\$/g, (_, m: string) => display(m)).replace(/(?<![\\$])\$([^$\n]+?)\$/g, (_, m: string) => inline(m));
 }

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Eclipse",
   "short_name": "Eclipse",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "논문 PDF를 로컬 Eclipse 리더로 바로 보내 AI로 설명·번역·요약하며 읽기",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtohzDS/RSxv9WGFNDZSOfVyp5AquPyrfJr1CmdlpPIvRiXoZtHKt/e42mlJ0guLLCvrZURQJQvfaKzcU26OxmIfsI7BZAnoT0QGS6B4XKrWhFTYlbixop80Avcj4A1fB6tjGkfUca22U+LqwG4YISvxiksHuGLMYXQTOvAXK2xxMbvcaqQ29vWR9+N+xC5cW4hIJ2XMLT5C1SDJ5QxJnihCfQ3EzDhR+QsaC/IoLnXkRtdsL+T9LhCgtDfcWqTGw0FKFLAI89zyqGjq0gWmLNNHoFxSM2AnKvVUDY8WcxIyMcgEaPKD61dkb42YOgxobbbxLn/xHwg0odkG4keQ9fQIDAQAB",
   "icons": {
@@ -33,5 +33,23 @@
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*"
-  ]
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "pdf-button.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "externally_connectable": {
+    "matches": [
+      "http://127.0.0.1/*",
+      "http://localhost/*"
+    ]
+  }
 }

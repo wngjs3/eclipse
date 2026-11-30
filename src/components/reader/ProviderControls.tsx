@@ -1,11 +1,12 @@
 "use client";
 
-import { Plug } from "lucide-react";
+import { Plug, Settings } from "lucide-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import type { Provider } from "@/lib/reader/types";
 import { ConnectPanel, statusTone, useConnectState } from "./ConnectPanel";
+import { SettingsDialog } from "./SettingsDialog";
 import { useSettings } from "./settings";
 
 const LABEL: Record<Provider, string> = { claude: "Claude", codex: "Codex" };
@@ -15,7 +16,8 @@ const DOT = { ok: "bg-emerald-500", login: "bg-amber-400", missing: "bg-red-400"
 export function ProviderControls() {
   const { settings, update } = useSettings();
   const [open, setOpen] = useState(false);
-  const conn = useConnectState(open);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const conn = useConnectState(open || settingsOpen);
   const { state } = conn;
 
   const modelId = settings.provider === "claude" ? settings.claudeModel : settings.codexModel;
@@ -53,6 +55,16 @@ export function ProviderControls() {
         <Plug className="size-3.5" />
         {needsSetup ? "연동 필요" : "AI 연동"}
       </button>
+      <button
+        type="button"
+        title="설정"
+        aria-label="설정"
+        onClick={() => setSettingsOpen(true)}
+        className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100"
+      >
+        <Settings className="size-4" />
+      </button>
+      {settingsOpen && <SettingsDialog connect={conn.state} onClose={() => setSettingsOpen(false)} />}
       {/* Portal: headers use backdrop-blur, which would trap a fixed overlay inside them. */}
       {open && createPortal(<ConnectPanel conn={conn} onClose={() => setOpen(false)} />, document.body)}
     </div>

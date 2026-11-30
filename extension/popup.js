@@ -7,7 +7,7 @@ async function init() {
   const status = await chrome.runtime.sendMessage({ type: "status" });
 
   $("server").value = status.server;
-  $("auto-open").checked = status.autoOpen;
+  $("auto-open").checked = status.autoOpenScope === "always";
   $("status").textContent = status.up ? "실행 중" : "꺼져 있음";
   $("status").className = `status ${status.up ? "up" : "down"}`;
   $("offline").hidden = status.up;
@@ -41,7 +41,15 @@ async function init() {
     window.close();
   });
 
-  $("auto-open").addEventListener("change", (e) => chrome.storage.local.set({ autoOpen: e.target.checked }));
+  $("auto-open").addEventListener("change", (e) => {
+    chrome.storage.local.set({ autoOpen: e.target.checked });
+    if (!e.target.checked) chrome.storage.session.set({ autoOpenSession: false });
+  });
+  const { showButton } = await chrome.storage.local.get({ showButton: true });
+  $("show-button").checked = showButton;
+  $("show-button").addEventListener("change", (e) =>
+    chrome.storage.local.set(e.target.checked ? { showButton: true, hiddenSites: [] } : { showButton: false }),
+  );
   $("server").addEventListener("change", (e) => {
     const v = e.target.value.trim().replace(/\/+$/, "") || "http://127.0.0.1:3000";
     chrome.storage.local.set({ server: v });

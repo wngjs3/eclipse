@@ -1,8 +1,7 @@
 import "server-only";
 import type { NextRequest } from "next/server";
 
-/** ID of the bundled Eclipse Chrome extension (fixed by the `key` in extension/manifest.json). */
-export const EXTENSION_ID = "lmmaiepmpgaikodfehcnfdehgbnkhcmp";
+import { EXTENSION_ID } from "./extension-id";
 
 const allowedExtensionOrigins = new Set(
   [EXTENSION_ID, ...(process.env.ECLIPSE_EXTENSION_IDS ?? "").split(",")]
