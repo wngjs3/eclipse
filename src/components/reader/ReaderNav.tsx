@@ -54,6 +54,8 @@ export function ReaderNav({
   onJump,
   onClose,
   onOpenRelated,
+  saved: savedNow,
+  onSave,
 }: {
   paperId: string;
   pdf: PDFDocumentProxy | null;
@@ -61,6 +63,10 @@ export function ReaderNav({
   onJump: (p: number) => void;
   onClose: () => void;
   onOpenRelated: () => void;
+  /** This paper is saved to the library (starred). */
+  saved: boolean;
+  /** Opens the "라이브러리에 추가" dialog. */
+  onSave: () => void;
 }) {
   const router = useRouter();
   const { settings, update } = useSettings();
@@ -141,9 +147,9 @@ export function ReaderNav({
         <Link href="/" className={item}>
           <Library className="size-4 text-gray-500" /> 라이브러리 열기
         </Link>
-        <button type="button" className={cn(item, list === "saved" && "bg-gray-100")} onClick={() => setList(list === "saved" ? "recent" : "saved")}>
-          <Star className="size-4 text-amber-400" /> 저장됨
-          <span className="ml-auto text-xs text-gray-400">{saved.length}</span>
+        <button type="button" className={item} onClick={onSave} data-nav-save>
+          <Star className={cn("size-4", savedNow ? "fill-amber-400 text-amber-400" : "text-gray-500")} />
+          {savedNow ? "라이브러리에 저장됨" : "라이브러리에 저장"}
         </button>
         <button type="button" className={item} disabled={uploading} onClick={() => fileRef.current?.click()}>
           {uploading ? <Loader2 className="size-4 animate-spin text-gray-500" /> : <Upload className="size-4 text-gray-500" />} PDF 업로드
@@ -181,6 +187,7 @@ export function ReaderNav({
           {(
             [
               ["recent", "최근", Clock],
+              ["saved", "저장됨", Star],
               ["folders", "폴더", Folder],
             ] as const
           ).map(([k, label, Icon]) => (

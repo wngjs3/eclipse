@@ -71,6 +71,7 @@ import {
 import { LinkPreview } from "./LinkPreview";
 import { TranslatedPage } from "./TranslatedPage";
 import { PaperOrganize } from "./PaperOrganize";
+import { SaveToLibraryDialog } from "./SaveToLibraryDialog";
 import { AutoHighlightMenu } from "./AutoHighlightMenu";
 import { ShareMenu } from "./ShareMenu";
 import { segMarks } from "./segMarks";
@@ -160,6 +161,7 @@ function Reader({ id }: { id: string }) {
   const [translateMode, setTranslateMode] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [leftOpen, setLeftOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
   const [search, setSearch] = useState<{
     open: boolean;
     query: string;
@@ -1238,7 +1240,7 @@ function Reader({ id }: { id: string }) {
         >
           {paper?.title ?? "불러오는 중…"}
         </h1>
-        {paper && <PaperOrganize paper={paper} onChange={setPaper} />}
+        {paper && <PaperOrganize paper={paper} onOpen={() => setSaveOpen(true)} />}
 
         <div className="flex items-center gap-1 rounded-lg border border-gray-200 px-1 text-xs">
           <button
@@ -1432,6 +1434,8 @@ function Reader({ id }: { id: string }) {
               page={page}
               onJump={(n) => jump(n)}
               onClose={() => setLeftOpen(false)}
+              saved={!!paper?.favorite}
+              onSave={() => setSaveOpen(true)}
               onOpenRelated={() => {
                 setPanelOpen(true);
                 setTab("related");
@@ -1984,6 +1988,13 @@ function Reader({ id }: { id: string }) {
         }}
       />
       {showHelp && <ShortcutHelp onClose={() => setShowHelp(false)} />}
+      {saveOpen && paper && (
+        <SaveToLibraryDialog
+          paper={paper}
+          onClose={() => setSaveOpen(false)}
+          onSaved={setPaper}
+        />
+      )}
       {drawTool && (
         <DrawPalette
           tool={drawTool}
