@@ -166,3 +166,13 @@ extension/                      크롬 확장 프로그램 (Manifest V3, 빌드 
 ```
 
 Next.js 16 · React 19 · Tailwind CSS v4 · pdf.js 기반이며, 폰트는 Pretendard(SIL OFL, `public/fonts/`)를 사용합니다.
+
+## 알려 둘 점
+
+- 개인이 만든 비공식 무료 프로젝트입니다. Anthropic, OpenAI, Eclipse 재단을 포함한 어떤 회사·단체와도 관련이 없습니다.
+- AI 기능은 각자 자기 컴퓨터에서 **본인의** Claude Code / Codex 계정으로 실행됩니다. 계정을 여러 사람이 나눠 쓰지 마세요. 사용량과 이용 약관은 각 서비스의 것을 따릅니다.
+- 논문 PDF와 모든 기록은 각자의 컴퓨터(`.eclipse/`)에만 저장되며, 이 저장소나 다른 서버로 보내지지 않습니다. 논문 PDF의 저작권은 각 저자·출판사에 있습니다.
+
+## 라이선스
+
+MIT — `LICENSE` 파일을 보세요. 사용한 오픈소스: pdf.js(Apache-2.0), pdf-lib(MIT), lucide(ISC), Pretendard(SIL OFL 1.1) 등.
