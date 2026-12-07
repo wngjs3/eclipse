@@ -28,6 +28,7 @@ interface Block {
   items: number[];
   box: Item;
   text: string;
+  parts: { i: number; t: string }[]; // translated sentences (index into the aligned segments)
   heading: boolean;
   fontH: number; // median source line height (fraction of page height)
   rects: Highlight["rects"]; // source lines (to show on the original page)
@@ -136,7 +137,12 @@ function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
     all.length > 0 && all.filter((b) => b.w < 0.47).length / all.length > 0.6;
   const groups = new Map<
     string,
-    { items: Set<number>; texts: string[]; heading: boolean; order: number }
+    {
+      items: Set<number>;
+      parts: { i: number; t: string }[];
+      heading: boolean;
+      order: number;
+    }
   >();
   // A paragraph that is mostly full-width (title, figure caption, abstract on a one-column top) is one block,
   // even if a short label like "Figure 1:" sits in one half.
@@ -168,7 +174,7 @@ function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
     const key = `${seg.p}-${seg.h ? "h" : "b"}-${col}`;
     const g = groups.get(key) ?? {
       items: new Set<number>(),
-      texts: [],
+      parts: [],
       heading: !!seg.h,
       order: i,
     };
@@ -176,7 +182,7 @@ function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
       const c = column(text.items[k]);
       if (col === "F" || c === col || c === "F") g.items.add(k);
     });
-    g.texts.push(seg.t);
+    g.parts.push({ i, t: seg.t });
     groups.set(key, g);
   });
   const raw: Block[] = [];
@@ -195,7 +201,8 @@ function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
       key,
       items,
       box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
-      text: g.texts.join(" "),
+      text: g.parts.map((x) => x.t).join(" "),
+      parts: g.parts,
       heading: g.heading,
       fontH: hs[Math.floor(hs.length / 2)] / 1.16,
       rects: bs,
@@ -223,6 +230,7 @@ function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
     hit.box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     hit.items = [...new Set([...hit.items, ...blk.items])];
     hit.text = `${hit.text} ${blk.text}`;
+    hit.parts = [...hit.parts, ...blk.parts];
     hit.heading = hit.heading && blk.heading;
     hit.rects = [...hit.rects, ...blk.rects];
     hit.fontH = Math.min(hit.fontH, blk.fontH);
@@ -277,13 +285,15 @@ function FittedText({
   grow,
   pageW,
   pageH,
-  onHover,
+  activeSeg,
+  onSeg,
 }: {
   block: Block;
   grow: number; // extra height (page fraction) of blank space below the block
   pageW: number;
   pageH: number;
-  onHover: (b: Block | null) => void;
+  activeSeg: number | null;
+  onSeg?: (idx: number | null, pin: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
@@ -308,9 +318,8 @@ function FittedText({
     <div
       ref={ref}
       data-translated-block
-      onMouseEnter={() => onHover(block)}
-      onMouseLeave={() => onHover(null)}
-      className="absolute overflow-hidden text-[#1a1a1a] hover:bg-sky-100/40"
+      onMouseLeave={() => onSeg?.(null, false)}
+      className="absolute overflow-hidden text-[#1a1a1a]"
       style={{
         left: `${block.box.x * 100}%`,
         top: `${block.box.y * 100}%`,
@@ -326,7 +335,25 @@ function FittedText({
         textAlign: block.heading ? "left" : "justify",
       }}
     >
-      <InlineMarkdown>{block.text}</InlineMarkdown>
+      {block.parts.map((part, k) => (
+        <span key={part.i}>
+          {k > 0 && " "}
+          <span
+            data-seg={part.i}
+            onMouseEnter={() => onSeg?.(part.i, false)}
+            onClick={() => {
+              // Clicking pins the link, unless the reader is selecting text.
+              if (!window.getSelection()?.toString()) onSeg?.(part.i, true);
+            }}
+            className={
+              "cursor-pointer rounded-[2px] transition-colors " +
+              (activeSeg === part.i ? "bg-sky-200/80" : "hover:bg-sky-100")
+            }
+          >
+            <InlineMarkdown>{part.t}</InlineMarkdown>
+          </span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -347,7 +374,8 @@ export function TranslatedPage({
   busy,
   error,
   onTranslate,
-  onHoverSource,
+  activeSeg = null,
+  onSeg,
   className,
 }: {
   pdf: PDFDocumentProxy;
@@ -360,7 +388,9 @@ export function TranslatedPage({
   busy: boolean;
   error: string | undefined;
   onTranslate: () => void;
-  onHoverSource?: (rects: Highlight["rects"] | null) => void;
+  /** Sentence linked to the original page (from either side). */
+  activeSeg?: number | null;
+  onSeg?: (idx: number | null, pin: boolean) => void;
   className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -482,7 +512,8 @@ export function TranslatedPage({
               grow={grow[b.key] ?? 0}
               pageW={width}
               pageH={height}
-              onHover={(x) => onHoverSource?.(x ? x.rects : null)}
+              activeSeg={activeSeg}
+              onSeg={onSeg}
             />
           ))}
         </div>

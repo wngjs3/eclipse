@@ -1642,12 +1642,9 @@ function Reader({ id }: { id: string }) {
                         busy={tr.busy.has(i + 1)}
                         error={tr.errors[i + 1]}
                         onTranslate={() => void tr.translate(i + 1)}
-                        onHoverSource={(rects) =>
-                          setSync(
-                            rects
-                              ? { page: i + 1, idx: -1, rects, pinned: false }
-                              : null,
-                          )
+                        activeSeg={sync?.page === i + 1 ? sync.idx : null}
+                        onSeg={(idx, pin) =>
+                          linkFromTranslation(i + 1, idx, pin)
                         }
                       />
                     )}
