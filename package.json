@@ -7,6 +7,9 @@
   "engines": {
     "node": ">=22.12"
   },
+  "bin": {
+    "eclipse": "bin/eclipse.mjs"
+  },
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
     "build": "next build",

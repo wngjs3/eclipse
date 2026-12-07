@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+// `eclipse` — start Eclipse from anywhere and open it in the browser.
+//
+//   eclipse            start (installs/builds the first time, then opens the browser)
+//   eclipse update     get the latest version from GitHub (git pull) and rebuild
+//   eclipse dev        start in development mode (for editing the code)
+//   eclipse --port 3001   use another port
+//   eclipse --no-open     don't open the browser
+//
+// Install the command once, in the eclipse folder:  npm link
+
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const cmd = args.find((a) => !a.startsWith("-") && !/^\d+$/.test(a)) ?? "start";
+const portArg = args.indexOf("--port");
+const PORT = portArg >= 0 ? Number(args[portArg + 1]) : Number(process.env.PORT) || 3000;
+const OPEN = !args.includes("--no-open");
+const URL_ = `http://127.0.0.1:${PORT}`;
+const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+const nextBin = path.join(ROOT, "node_modules", "next", "dist", "bin", "next");
+const say = (m) => console.log(`\x1b[35m◐ Eclipse\x1b[0m ${m}`);
+
+// Node version (Tailwind needs 22.12+).
+const [maj, min] = process.versions.node.split(".").map(Number);
+if (!(maj > 22 || (maj === 22 && min >= 12))) {
+  console.error(`✖ Eclipse에는 Node.js 22.12 이상이 필요해요. 지금 버전: v${process.versions.node}  (https://nodejs.org 에서 LTS 설치)`);
+  process.exit(1);
+}
+
+// npm is a .cmd script on Windows, which needs a shell.
+const run = (file, argv) => execFileSync(file, argv, { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" && file === npm });
+const git = (argv) => {
+  try {
+    return execFileSync("git", argv, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+};
+
+function openBrowser(url) {
+  if (!OPEN) return;
+  const [file, argv] =
+    process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+  try {
+    spawn(file, argv, { stdio: "ignore", detached: true }).unref();
+  } catch {
+    /* no browser launcher: the URL is printed below */
+  }
+}
+
+/** Is Eclipse already answering on this port? */
+async function running() {
+  try {
+    const r = await fetch(`${URL_}/api/papers`, { signal: AbortSignal.timeout(1500) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function waitUntilUp(child) {
+  for (let i = 0; i < 240; i++) {
+    if (child.exitCode !== null) return false;
+    if (await running()) return true;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
+function installIfNeeded() {
+  const lock = path.join(ROOT, "package-lock.json");
+  const stamp = path.join(ROOT, "node_modules", ".eclipse-lock");
+  const want = existsSync(lock) ? readFileSync(lock, "utf8").length + ":" + git(["log", "-1", "--format=%H", "--", "package-lock.json"]) : "";
+  if (existsSync(path.join(ROOT, "node_modules", "next")) && existsSync(stamp) && readFileSync(stamp, "utf8") === want) return;
+  say("필요한 파일을 설치하는 중이에요 (처음 한 번, 1~2분)…");
+  run(npm, ["install", "--no-audit", "--no-fund"]);
+  writeFileSync(stamp, want);
+}
+
+/** Production build, redone only when the code changed since the last build. */
+function buildIfNeeded() {
+  const stamp = path.join(ROOT, ".next", "eclipse-build");
+  const version = git(["rev-parse", "HEAD"]) + (git(["status", "--porcelain", "--", "src", "public", "package.json"]) ? ":dirty" : "");
+  if (existsSync(path.join(ROOT, ".next", "BUILD_ID")) && existsSync(stamp) && readFileSync(stamp, "utf8") === version && version) return;
+  say("앱을 준비하는 중이에요 (업데이트 후 처음 한 번, 1분 정도)…");
+  run(process.execPath, [nextBin, "build"]);
+  writeFileSync(stamp, version);
+}
+
+async function start(dev) {
+  if (await running()) {
+    say(`이미 실행 중이에요 → ${URL_}`);
+    openBrowser(URL_);
+    return;
+  }
+  installIfNeeded();
+  if (!dev) buildIfNeeded();
+  say(dev ? "개발 모드로 시작해요…" : "시작하는 중…");
+  const child = spawn(process.execPath, [nextBin, dev ? "dev" : "start", "-H", "127.0.0.1", "-p", String(PORT)], {
+    cwd: ROOT,
+    stdio: ["ignore", dev ? "inherit" : "ignore", "inherit"],
+  });
+  const stop = () => child.kill("SIGTERM");
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  if (await waitUntilUp(child)) {
+    say(`준비됐어요 → \x1b[1m${URL_}\x1b[0m   (끄려면 Ctrl+C)`);
+    openBrowser(URL_);
+  } else if (child.exitCode !== null) {
+    console.error("✖ 서버가 시작되지 않았어요. 위 오류 메시지를 확인해 주세요.");
+    process.exit(1);
+  }
+  child.on("exit", (code) => process.exit(code ?? 0));
+}
+
+if (cmd === "update") {
+  say("최신 버전을 받는 중…");
+  if (!existsSync(path.join(ROOT, ".git"))) {
+    console.error("✖ git으로 받은 폴더가 아니에요. https://github.com/wngjs3/eclipse 에서 새로 받아 주세요.");
+    process.exit(1);
+  }
+  run("git", ["pull", "--ff-only"]);
+  installIfNeeded();
+  buildIfNeeded();
+  say("업데이트 완료! `eclipse` 로 실행하세요.");
+} else if (cmd === "start" || cmd === "dev") {
+  await start(cmd === "dev");
+} else {
+  console.log(`사용법:
+  eclipse              실행하고 브라우저 열기
+  eclipse update       최신 버전 받기 (git pull) 후 다시 준비
+  eclipse dev          개발 모드로 실행 (코드 수정용)
+  eclipse --port 3001  다른 포트 사용 (크롬 확장 설정의 "Eclipse 주소"도 바꿔 주세요)
+  eclipse --no-open    브라우저 자동 열기 끄기`);
+}
