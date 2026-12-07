@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import type { Highlight } from "@/lib/reader/types";
 import { HIGHLIGHT_COLORS } from "./highlights";
-import { AUTO_STYLE, type AutoRects } from "./useAutoHighlights";
+import { AUTO_STYLE, autoLineStyle, type AutoRects } from "./useAutoHighlights";
+import type { AutoHighlightSet } from "./settings";
 
 export interface PageSize {
   width: number; // PDF points at scale 1
@@ -35,6 +36,8 @@ interface Props {
   searchRects?: { rects: Highlight["rects"]; active: boolean }[];
   /** AI auto highlights (key sentences) located on this page. */
   autoRects?: AutoRects[];
+  autoSet?: AutoHighlightSet;
+  autoLabels?: boolean;
   /** Layer drawn above the text (freehand drawing). */
   overlay?: React.ReactNode;
   onCapture: (pageNumber: number, dataUrl: string, rectCss: Rect) => void;
@@ -44,12 +47,36 @@ interface Props {
 }
 
 /** One PDF page: canvas + selectable text layer, rendered when it is near the viewport. */
-export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, highlights, activeHighlight, syncRects, flashRects, searchRects, autoRects, overlay, onCapture, registerEl, aside }: Props) {
+export function PdfPage({
+  pdf,
+  pageNumber,
+  size,
+  scale,
+  visible,
+  captureMode,
+  highlights,
+  activeHighlight,
+  syncRects,
+  flashRects,
+  searchRects,
+  autoRects,
+  autoSet = "spread",
+  autoLabels = false,
+  overlay,
+  onCapture,
+  registerEl,
+  aside,
+}: Props) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
   const [rendered, setRendered] = useState<number | null>(null);
-  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const [drag, setDrag] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
 
   const cssW = Math.floor(size.width * scale);
   const cssH = Math.floor(size.height * scale);
@@ -96,7 +123,10 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
 
   const point = (e: React.PointerEvent) => {
     const r = wrapRef.current!.getBoundingClientRect();
-    return { x: Math.max(0, Math.min(r.width, e.clientX - r.left)), y: Math.max(0, Math.min(r.height, e.clientY - r.top)) };
+    return {
+      x: Math.max(0, Math.min(r.width, e.clientX - r.left)),
+      y: Math.max(0, Math.min(r.height, e.clientY - r.top)),
+    };
   };
 
   const finishCapture = () => {
@@ -121,7 +151,17 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
     const ctx = out.getContext("2d")!;
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, out.width, out.height);
-    ctx.drawImage(src, rect.x * k, rect.y * k, sw, sh, 0, 0, out.width, out.height);
+    ctx.drawImage(
+      src,
+      rect.x * k,
+      rect.y * k,
+      sw,
+      sh,
+      0,
+      0,
+      out.width,
+      out.height,
+    );
     onCapture(pageNumber, out.toDataURL("image/png"), rect);
   };
 
@@ -152,24 +192,32 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
         } as React.CSSProperties
       }
     >
-      <canvas ref={canvasRef} className="page-canvas" aria-label={`Page ${pageNumber}`} />
-      <div className="pointer-events-none absolute inset-0 mix-blend-multiply" aria-hidden>
-        {autoRects?.flatMap((a, ai) =>
-          a.rects.map((r, i) => (
+      <canvas
+        ref={canvasRef}
+        className="page-canvas"
+        aria-label={`Page ${pageNumber}`}
+      />
+      <div
+        className="pointer-events-none absolute inset-0 mix-blend-multiply"
+        aria-hidden
+      >
+        {autoRects?.flatMap((a, ai) => {
+          const st = autoLineStyle(a.k, autoSet);
+          return a.rects.map((r, i) => (
             <div
               key={`auto-${ai}-${i}`}
               data-auto={a.k}
-              className="absolute"
+              className="absolute rounded-[1px]"
               style={{
                 left: `${r.x * 100}%`,
-                top: `${(r.y + r.h * 0.55) * 100}%`,
+                top: `${(r.y + r.h * st.top) * 100}%`,
                 width: `${r.w * 100}%`,
-                height: `${r.h * 0.45 * 100}%`,
-                background: AUTO_STYLE[a.k].fill,
+                height: `${r.h * st.height * 100}%`,
+                background: st.background,
               }}
             />
-          )),
-        )}
+          ));
+        })}
         {highlights.map((h) =>
           h.rects.map((r, i) => (
             <div
@@ -181,20 +229,49 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
                 width: `${r.w * 100}%`,
                 height: `${r.h * 100}%`,
                 background: HIGHLIGHT_COLORS[h.color].fill,
-                outline: activeHighlight === h.id ? `2px solid ${HIGHLIGHT_COLORS[h.color].dot}` : undefined,
+                outline:
+                  activeHighlight === h.id
+                    ? `2px solid ${HIGHLIGHT_COLORS[h.color].dot}`
+                    : undefined,
               }}
             />
           )),
         )}
       </div>
+      {autoLabels &&
+        autoRects?.map((a, ai) =>
+          a.rects[0] ? (
+            <span
+              key={`auto-label-${ai}`}
+              aria-hidden
+              className="pointer-events-none absolute z-[1] -translate-y-full rounded-[3px] px-1 text-[9px] leading-[13px] font-semibold text-gray-800 shadow-sm"
+              style={{
+                left: `${a.rects[0].x * 100}%`,
+                top: `${a.rects[0].y * 100}%`,
+                background: AUTO_STYLE[a.k].fill,
+              }}
+            >
+              {AUTO_STYLE[a.k].label}
+            </span>
+          ) : null,
+        )}
       {searchRects?.flatMap((m, mi) =>
         m.rects.map((r, i) => (
           <div
             key={`find-${mi}-${i}`}
             aria-hidden
             data-search-active={m.active || undefined}
-            className={m.active ? "pointer-events-none absolute rounded-[2px] bg-orange-400/45 ring-2 ring-orange-500" : "pointer-events-none absolute rounded-[2px] bg-yellow-300/50"}
-            style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+            className={
+              m.active
+                ? "pointer-events-none absolute rounded-[2px] bg-orange-400/45 ring-2 ring-orange-500"
+                : "pointer-events-none absolute rounded-[2px] bg-yellow-300/50"
+            }
+            style={{
+              left: `${r.x * 100}%`,
+              top: `${r.y * 100}%`,
+              width: `${r.w * 100}%`,
+              height: `${r.h * 100}%`,
+            }}
           />
         )),
       )}
@@ -204,7 +281,12 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
           aria-hidden
           data-flash
           className="reader-flash pointer-events-none absolute rounded-[2px] bg-amber-300/50 ring-2 ring-amber-400"
-          style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+          style={{
+            left: `${r.x * 100}%`,
+            top: `${r.y * 100}%`,
+            width: `${r.w * 100}%`,
+            height: `${r.h * 100}%`,
+          }}
         />
       ))}
       {syncRects?.map((r, i) => (
@@ -212,7 +294,12 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
           key={`sync-${i}`}
           aria-hidden
           className="pointer-events-none absolute rounded-[2px] bg-sky-300/35 ring-1 ring-sky-400/70"
-          style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` }}
+          style={{
+            left: `${r.x * 100}%`,
+            top: `${r.y * 100}%`,
+            width: `${r.w * 100}%`,
+            height: `${r.h * 100}%`,
+          }}
         />
       ))}
       {highlights.some((h) => h.note) &&
@@ -223,14 +310,20 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
               key={`note-${h.id}`}
               title={h.note}
               className="pointer-events-none absolute z-[1] size-2.5 -translate-x-full rounded-full ring-2 ring-white"
-              style={{ left: `${(h.rects[0].x) * 100}%`, top: `${h.rects[0].y * 100}%`, background: HIGHLIGHT_COLORS[h.color].dot }}
+              style={{
+                left: `${h.rects[0].x * 100}%`,
+                top: `${h.rects[0].y * 100}%`,
+                background: HIGHLIGHT_COLORS[h.color].dot,
+              }}
             />
           ))}
       <div ref={textRef} className="textLayer" />
       {overlay}
       {aside}
       {rendered !== scale && (
-        <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400">{pageNumber}</div>
+        <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400">
+          {pageNumber}
+        </div>
       )}
       {captureMode && (
         <div
@@ -251,7 +344,12 @@ export function PdfPage({ pdf, pageNumber, size, scale, visible, captureMode, hi
           {sel && (
             <div
               className="absolute border-2 border-violet-500 bg-violet-500/10"
-              style={{ left: sel.left, top: sel.top, width: sel.width, height: sel.height }}
+              style={{
+                left: sel.left,
+                top: sel.top,
+                width: sel.width,
+                height: sel.height,
+              }}
             />
           )}
         </div>

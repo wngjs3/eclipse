@@ -4,6 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import type { Effort, HighlightColor, Provider } from "@/lib/reader/types";
 
 /** dual = translated page beside the original, only = translated pages, side = sentence-linked text. */
+export type AutoHighlightSet = "basic" | "spread" | "stroke";
+
 export type TranslateLayout = "dual" | "only" | "side";
 
 export interface ReaderSettings {
@@ -22,6 +24,14 @@ export interface ReaderSettings {
   autoTranslate: boolean; // translate pages automatically as they come into view (translation mode)
   lastHighlightColor: HighlightColor;
   autoHighlight: boolean;
+  /** AI highlight look: light fill, marker band, or underline stroke. */
+  autoHighlightSet: AutoHighlightSet;
+  /** Show AI highlights on the page (the 주석 panel toggle); generation is `autoHighlight`. */
+  autoHighlightShow: boolean;
+  /** AI highlight categories shown (주석 panel filters). */
+  autoKinds: ("novelty" | "method" | "result")[];
+  /** Show the category label next to AI highlights on the page. */
+  autoLabels: boolean;
   translateLayout: TranslateLayout;
   /** Separate engine for translation; provider "" = same as the main AI model. */
   translateProvider: Provider | "";
@@ -59,6 +69,10 @@ const DEFAULTS: ReaderSettings = {
   autoTranslate: false,
   lastHighlightColor: "yellow",
   autoHighlight: false,
+  autoHighlightSet: "spread",
+  autoHighlightShow: true,
+  autoKinds: ["novelty", "method", "result"],
+  autoLabels: false,
   translateLayout: "dual",
   translateProvider: "",
   translateModel: "",

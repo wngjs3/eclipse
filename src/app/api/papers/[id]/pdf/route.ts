@@ -13,7 +13,11 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/papers/[
     assertId(id);
     const pdf = await readPdf(id);
     return new Response(new Uint8Array(pdf), {
-      headers: { "content-type": "application/pdf", "cache-control": "private, max-age=3600" },
+      headers: {
+        "content-type": "application/pdf",
+        "content-length": String(pdf.length),
+        "cache-control": "private, max-age=3600",
+      },
     });
   } catch {
     return Response.json({ error: "not found" }, { status: 404 });

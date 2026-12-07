@@ -9,5 +9,6 @@ const ReaderApp = dynamic(() => import("@/components/reader/ReaderApp").then((m)
 });
 
 export function ReaderLoader({ id }: { id: string }) {
-  return <ReaderApp id={id} />;
+  // A fresh reader per paper, so nothing from the previous paper carries over.
+  return <ReaderApp key={id} id={id} />;
 }

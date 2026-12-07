@@ -43,7 +43,9 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
   }, [paperId]);
 
   const translate = useCallback(
-    async (page: number) => {
+    async (page: number, force = false) => {
+      // Already translating this page: keep that request (only an explicit retry restarts it).
+      if (aborts.current.has(page) && !force) return false;
       aborts.current.get(page)?.abort();
       const ac = new AbortController();
       aborts.current.set(page, ac);
@@ -67,17 +69,20 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
         if (!ac.signal.aborted) setErrors((er) => ({ ...er, [page]: (e as Error).message }));
         return false;
       } finally {
-        aborts.current.delete(page);
-        setBusy((b) => {
-          const n = new Set(b);
-          n.delete(page);
-          return n;
-        });
-        setLive((l) => {
-          const n = { ...l };
-          delete n[page];
-          return n;
-        });
+        // A newer request for this page may have replaced this one; leave its state alone.
+        if (aborts.current.get(page) === ac) {
+          aborts.current.delete(page);
+          setBusy((b) => {
+            const n = new Set(b);
+            n.delete(page);
+            return n;
+          });
+          setLive((l) => {
+            const n = { ...l };
+            delete n[page];
+            return n;
+          });
+        }
       }
     },
     [paperId],
@@ -121,6 +126,7 @@ export function TranslationPane({
   autoTranslate,
   onAutoTranslate,
   activeSeg,
+  marks,
   onSegHover,
   onSegClick,
   page,
@@ -155,6 +161,8 @@ export function TranslationPane({
   autoTranslate: boolean;
   onAutoTranslate: (on: boolean) => void;
   activeSeg: number | null;
+  /** Highlight styles mirrored from the source sentences. */
+  marks?: Record<number, React.CSSProperties>;
   onSegHover: (idx: number | null) => void;
   onSegClick: (idx: number) => void;
 }) {
@@ -206,7 +214,7 @@ export function TranslationPane({
       </div>
       <div className="relative min-h-0 flex-1 overflow-y-auto px-5 py-4" style={{ fontSize }} data-tr-scroll={page}>
         {segs && segs.length > 0 ? (
-          <AlignedBody segs={segs} busy={busy} active={activeSeg} onHover={onSegHover} onClick={onSegClick} />
+          <AlignedBody segs={segs} busy={busy} active={activeSeg} marks={marks} onHover={onSegHover} onClick={onSegClick} />
         ) : text && !segs ? (
           <Markdown className={cn("reader-translation", busy && "reader-caret")}>{text}</Markdown>
         ) : busy ? (
@@ -301,12 +309,14 @@ function AlignedBody({
   segs,
   busy,
   active,
+  marks,
   onHover,
   onClick,
 }: {
   segs: AlignedSeg[];
   busy: boolean;
   active: number | null;
+  marks?: Record<number, React.CSSProperties>;
   onHover: (idx: number | null) => void;
   onClick: (idx: number) => void;
 }) {
@@ -324,6 +334,7 @@ function AlignedBody({
       onMouseLeave={() => onHover(null)}
       onClick={() => onClick(idx)}
       className={cn("cursor-pointer rounded-[3px] transition-colors", active === idx ? "bg-sky-200/80" : "hover:bg-sky-100")}
+      style={active === idx ? undefined : marks?.[idx]}
     >
       <InlineMarkdown>{seg.t}</InlineMarkdown>{" "}
     </span>

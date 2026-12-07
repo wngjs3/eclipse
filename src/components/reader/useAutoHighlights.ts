@@ -2,24 +2,49 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, streamAi } from "./client-api";
-import { engineFor, type ReaderSettings } from "./settings";
+import { engineFor, type AutoHighlightSet, type ReaderSettings } from "./settings";
 
 export type AutoKind = "novelty" | "method" | "result";
 export interface AutoPick {
   k: AutoKind;
   s: string;
   why: string;
+  at?: string; // when it was generated
 }
 
 export interface AutoRects extends AutoPick {
   rects: { x: number; y: number; w: number; h: number }[];
 }
 
-export const AUTO_STYLE: Record<AutoKind, { label: string; fill: string; dot: string }> = {
-  novelty: { label: "새로움", fill: "rgb(252 211 77 / 0.42)", dot: "#f59e0b" },
-  method: { label: "방법", fill: "rgb(125 211 252 / 0.42)", dot: "#0ea5e9" },
-  result: { label: "결과", fill: "rgb(110 231 183 / 0.45)", dot: "#10b981" },
+/** Categories: 독창성 (red), 방법 (green), 결과 (purple). `rgb` is used at different strengths per colour set. */
+export const AUTO_STYLE: Record<AutoKind, { label: string; rgb: string; fill: string; dot: string }> = {
+  novelty: { label: "독창성", rgb: "248 113 113", fill: "rgb(248 113 113 / 0.32)", dot: "#f87171" },
+  method: { label: "방법", rgb: "74 222 128", fill: "rgb(74 222 128 / 0.34)", dot: "#4ade80" },
+  result: { label: "결과", rgb: "167 139 250", fill: "rgb(167 139 250 / 0.34)", dot: "#a78bfa" },
 };
+
+export const AUTO_SETS: { id: AutoHighlightSet; label: string }[] = [
+  { id: "basic", label: "기본" },
+  { id: "spread", label: "진한 형광펜" },
+  { id: "stroke", label: "밑줄" },
+];
+
+/** Box of an AI highlight on one text line (fractions of the line box), per colour set. */
+export function autoLineStyle(kind: AutoKind, set: AutoHighlightSet): { top: number; height: number; background: string } {
+  const c = AUTO_STYLE[kind].rgb;
+  if (set === "basic") return { top: 0, height: 1, background: `rgb(${c} / 0.2)` };
+  if (set === "stroke") return { top: 0.9, height: 0.13, background: `rgb(${c} / 0.95)` };
+  return { top: 0.5, height: 0.5, background: `rgb(${c} / 0.48)` };
+}
+
+/** Same look for translated text (inline CSS). */
+export function autoTextStyle(kind: AutoKind, set: AutoHighlightSet): React.CSSProperties {
+  const c = AUTO_STYLE[kind].rgb;
+  if (set === "basic") return { backgroundColor: `rgb(${c} / 0.2)` };
+  if (set === "stroke")
+    return { textDecorationLine: "underline", textDecorationColor: `rgb(${c})`, textDecorationThickness: "2px", textUnderlineOffset: "3px" };
+  return { backgroundImage: `linear-gradient(transparent 52%, rgb(${c} / 0.48) 52%)` };
+}
 
 function parsePicks(text: string): AutoPick[] {
   const out: AutoPick[] = [];
@@ -78,7 +103,8 @@ export function useAutoHighlights(paperId: string, settings: ReaderSettings) {
         const full = await streamAi({ ...engineFor(s), task: "auto-highlight", paperId, page, lang: s.lang }, () => undefined);
         if (full.includes("[오류]")) throw new Error(full);
         if (gen !== generation.current) return;
-        const next = { ...picksRef.current, [page]: parsePicks(full) };
+        const at = new Date().toISOString();
+        const next = { ...picksRef.current, [page]: parsePicks(full).map((x) => ({ ...x, at })) };
         picksRef.current = next;
         setPicks(next);
         await api.putDoc(paperId, "autohl", next).catch(() => undefined);
@@ -130,5 +156,16 @@ export function useAutoHighlights(paperId: string, settings: ReaderSettings) {
     queue.current = [];
   }, []);
 
-  return { picks, busy, loaded, request, regenerate, stop };
+  /** Removes one AI highlight (the reader deleted it). */
+  const remove = useCallback(
+    (page: number, s: string) => {
+      const next = { ...picksRef.current, [page]: (picksRef.current[page] ?? []).filter((x) => x.s !== s) };
+      picksRef.current = next;
+      setPicks(next);
+      void api.putDoc(paperId, "autohl", next).catch(() => undefined);
+    },
+    [paperId],
+  );
+
+  return { picks, busy, loaded, request, regenerate, stop, remove };
 }

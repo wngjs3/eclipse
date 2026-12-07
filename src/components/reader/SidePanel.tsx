@@ -24,14 +24,14 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ExplanationEntry, Highlight, PaperLookup, Reference, ReferenceList } from "@/lib/reader/types";
 import { CitationCard, refKey } from "./CitationCard";
-import { HIGHLIGHT_COLORS } from "./highlights";
 import { Markdown } from "./Markdown";
 import { formatMathForCopy, useSettings } from "./settings";
+import { HighlightsPanel } from "./HighlightsPanel";
 import { AnswerMarkdown, Composer, DiscussionSection } from "./Discussion";
 import { stripSources } from "./sources";
 import type { ChatState, SummaryState } from "./usePanelState";
 import { api } from "./client-api";
-import { AUTO_STYLE, type AutoKind, type AutoPick } from "./useAutoHighlights";
+import type { AutoPick } from "./useAutoHighlights";
 
 export type PanelTab = "summary" | "notes" | "note" | "references" | "related" | "history";
 
@@ -70,6 +70,8 @@ interface Props {
   onAutoAll: () => void;
   onAutoRegenerate: () => void;
   onJumpAuto: (page: number, pick: AutoPick) => void;
+  onDeleteAuto: (page: number, s: string) => void;
+  paperTitle: string;
   references: ReferenceList | null;
   refSummaries: Record<string, string>;
   onRefSummary: (key: string, text: string) => void;
@@ -412,159 +414,24 @@ function Section({
 
 // ---------- notes tab: highlights + memos ----------
 
-function AutoSection({ autoOn, autoPicks, autoBusy, onAutoToggle, onAutoAll, onAutoRegenerate, onJumpAuto, numPages, textReady }: Props) {
-  const [filter, setFilter] = useState<AutoKind | "all">("all");
-  const [open, setOpen] = useState(true);
-  const done = Object.keys(autoPicks).length;
-  const all = Object.entries(autoPicks)
-    .flatMap(([p, list]) => list.map((pick) => ({ page: Number(p), pick })))
-    .sort((a, b) => a.page - b.page);
-  const shown = filter === "all" ? all : all.filter((x) => x.pick.k === filter);
-  return (
-    <div className="shrink-0 border-b border-gray-100 px-4 py-3">
-      <div className="flex items-center gap-2">
-        <button type="button" onClick={() => setOpen((v) => !v)} className="flex items-center gap-1 text-[13px] font-semibold text-gray-800">
-          <Sparkles className="size-3.5 text-violet-600" /> AI 하이라이트
-          <ChevronDown className={cn("size-3.5 text-gray-400 transition", !open && "-rotate-90")} />
-        </button>
-        <span className="text-xs text-gray-400">
-          {done}/{numPages}쪽{autoBusy.size > 0 && " · 분석 중"}
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={autoOn}
-          aria-label="자동 하이라이트"
-          disabled={!textReady}
-          onClick={onAutoToggle}
-          className={cn("relative ml-auto h-5 w-9 rounded-full transition disabled:opacity-40", autoOn ? "bg-violet-600" : "bg-gray-300")}
-        >
-          <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-all", autoOn ? "left-[18px]" : "left-0.5")} />
-        </button>
-      </div>
-      {open && (
-        <>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-            {(["all", "novelty", "method", "result"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setFilter(k)}
-                className={cn(
-                  "flex items-center gap-1 rounded-full border px-2 py-0.5",
-                  filter === k ? "border-violet-300 bg-violet-50 text-violet-700" : "border-gray-200 text-gray-600 hover:bg-gray-50",
-                )}
-              >
-                {k !== "all" && <span className="size-2 rounded-full" style={{ background: AUTO_STYLE[k].dot }} />}
-                {k === "all" ? "전체" : AUTO_STYLE[k].label}
-                <span className="text-gray-400">{k === "all" ? all.length : all.filter((x) => x.pick.k === k).length}</span>
-              </button>
-            ))}
-            <button type="button" disabled={!textReady || done >= numPages} onClick={onAutoAll} className="ml-auto rounded-md px-1.5 py-0.5 text-violet-700 hover:bg-violet-50 disabled:opacity-40">
-              모든 페이지
-            </button>
-            <button type="button" title="다시 생성" aria-label="AI 하이라이트 다시 생성" disabled={done === 0} onClick={onAutoRegenerate} className="rounded p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-40">
-              <RefreshCw className="size-3.5" />
-            </button>
-          </div>
-          {!autoOn && all.length === 0 ? (
-            <p className="mt-2 text-xs leading-5 text-gray-500">켜면 읽는 페이지마다 AI가 핵심 문장을 새로움·방법·결과 색으로 표시해요.</p>
-          ) : (
-            <ul className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
-              {shown.map(({ page, pick }, i) => (
-                <li key={`${page}-${i}`}>
-                  <button
-                    type="button"
-                    onClick={() => onJumpAuto(page, pick)}
-                    className="block w-full rounded-lg border-l-[3px] bg-gray-50 px-2.5 py-1.5 text-left hover:bg-gray-100"
-                    style={{ borderColor: AUTO_STYLE[pick.k].dot }}
-                  >
-                    <span className="text-[11px] text-gray-500">
-                      p.{page} · {AUTO_STYLE[pick.k].label}
-                      {pick.why && ` — ${pick.why}`}
-                    </span>
-                    <span className="mt-0.5 line-clamp-3 block text-[13px] leading-5 text-gray-800">{pick.s}</span>
-                  </button>
-                </li>
-              ))}
-              {autoBusy.size > 0 && (
-                <li className="flex items-center gap-1.5 px-1 text-xs text-gray-500">
-                  <Loader2 className="size-3.5 animate-spin" /> p.{[...autoBusy].join(", ")} 분석 중…
-                </li>
-              )}
-            </ul>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 function NotesTab(props: Props) {
-  const { highlights, onUpdateHighlight, onDeleteHighlight, onJumpHighlight } = props;
-  const [copied, setCopied] = useState(false);
-  const list = [...highlights].sort((a, b) => a.page - b.page || (a.rects[0]?.y ?? 0) - (b.rects[0]?.y ?? 0));
-  if (list.length === 0)
-    return (
-      <div className="flex h-full flex-col">
-        <AutoSection {...props} />
-        <p className="p-5 text-sm leading-6 text-gray-500">
-          아직 주석이 없어요. 본문을 드래그한 뒤 색을 눌러 <b>하이라이트</b>하거나 <b>메모</b>를 남겨 보세요.
-        </p>
-      </div>
-    );
-  const markdown = list
-    .map((h) => `- (p.${h.page}) ${h.text}${h.note ? `\n  - 메모: ${h.note.replace(/\n/g, " ")}` : ""}`)
-    .join("\n");
   return (
-    <div className="flex h-full flex-col">
-      <AutoSection {...props} />
-      <div className="flex shrink-0 items-center border-b border-gray-100 px-4 py-2 text-xs text-gray-500">
-        하이라이트 {list.length}개 · 메모 {list.filter((h) => h.note).length}개
-        <button
-          type="button"
-          onClick={() =>
-            void navigator.clipboard.writeText(markdown).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1200);
-            })
-          }
-          className="ml-auto flex items-center gap-1 rounded-md px-2 py-1 hover:bg-gray-100"
-        >
-          <Copy className="size-3.5" /> {copied ? "복사됨" : "마크다운으로 복사"}
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
-        {list.map((h) => (
-          <div key={h.id} className="rounded-xl border border-gray-200 p-3">
-            <div className="mb-1.5 flex items-center gap-2 text-xs text-gray-500">
-              <span className="size-2.5 rounded-full" style={{ background: HIGHLIGHT_COLORS[h.color].dot }} />
-              <button type="button" onClick={() => onJumpHighlight(h)} className="font-medium hover:text-violet-700 hover:underline">
-                p.{h.page}
-              </button>
-              <button type="button" aria-label="삭제" onClick={() => onDeleteHighlight(h.id)} className="ml-auto rounded p-1 hover:bg-gray-100">
-                <Trash2 className="size-3.5" />
-              </button>
-            </div>
-            <button
-              type="button"
-              onClick={() => onJumpHighlight(h)}
-              className="block w-full rounded px-1.5 py-0.5 text-left text-[13px] leading-5 text-gray-800"
-              style={{ background: HIGHLIGHT_COLORS[h.color].fill }}
-            >
-              {h.text}
-            </button>
-            <textarea
-              defaultValue={h.note}
-              onBlur={(e) => e.target.value !== h.note && onUpdateHighlight(h.id, { note: e.target.value })}
-              placeholder="메모 추가…"
-              rows={h.note ? 2 : 1}
-              className="mt-2 w-full resize-none rounded-lg border border-transparent bg-gray-50 px-2 py-1.5 text-[13px] outline-none focus:border-violet-300 focus:bg-white"
-            />
-          </div>
-        ))}
-      </div>
-    </div>
+    <HighlightsPanel
+      title={props.paperTitle}
+      highlights={props.highlights}
+      autoPicks={props.autoPicks}
+      autoBusy={props.autoBusy}
+      autoOn={props.autoOn}
+      numPages={props.numPages}
+      onAutoToggle={props.onAutoToggle}
+      onAutoAll={props.onAutoAll}
+      onAutoRegenerate={props.onAutoRegenerate}
+      onDeleteAuto={props.onDeleteAuto}
+      onJumpAuto={props.onJumpAuto}
+      onUpdateHighlight={props.onUpdateHighlight}
+      onDeleteHighlight={props.onDeleteHighlight}
+      onJumpHighlight={props.onJumpHighlight}
+    />
   );
 }
 

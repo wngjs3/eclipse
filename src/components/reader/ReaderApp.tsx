@@ -18,7 +18,6 @@ import {
   PanelLeft,
   Search as SearchIcon,
   Keyboard,
-  Highlighter,
   PenLine,
   X,
 } from "lucide-react";
@@ -71,6 +70,10 @@ import {
 } from "./internalLinks";
 import { LinkPreview } from "./LinkPreview";
 import { TranslatedPage } from "./TranslatedPage";
+import { PaperOrganize } from "./PaperOrganize";
+import { AutoHighlightMenu } from "./AutoHighlightMenu";
+import { ShareMenu } from "./ShareMenu";
+import { segMarks } from "./segMarks";
 import type { TranslateLayout } from "./settings";
 import {
   DrawingLayer,
@@ -96,7 +99,7 @@ import { PANEL_TABS, SidePanel, type PanelTab } from "./SidePanel";
 import { useChat, useSummary } from "./usePanelState";
 import { useZoomGestures } from "./useZoomGestures";
 import { ShortcutHelp } from "./ShortcutHelp";
-import { LeftSidebar } from "./LeftSidebar";
+import { ReaderNav } from "./ReaderNav";
 import { countMatches, SearchBar } from "./SearchBar";
 import "./reader.css";
 
@@ -581,6 +584,15 @@ function Reader({ id }: { id: string }) {
   };
   // ---- linking translated sentences ↔ source sentences ----
   const segsOf = (p: number) => parseAligned(tr.live[p] ?? tr.saved[p]);
+  /** Highlights (yours and AI) shown on the translated sentences of page p. */
+  const marksOf = (p: number) =>
+    segMarks(
+      segsOf(p),
+      highlightsByPage.get(p) ?? NO_HIGHLIGHTS,
+      auto.picks[p],
+      settings.autoHighlightSet,
+      settings.autoHighlightShow,
+    );
   const linkFromTranslation = (p: number, idx: number | null, pin: boolean) => {
     if (idx === null) {
       setSync((cur) => (cur?.pinned ? cur : null));
@@ -777,7 +789,7 @@ function Reader({ id }: { id: string }) {
 
   // Locate picked sentences in the text layer (fractions, so they survive zoom).
   useEffect(() => {
-    if (!settings.autoHighlight) return;
+    if (!settings.autoHighlightShow) return;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout>;
     const locate = () => {
@@ -808,7 +820,7 @@ function Reader({ id }: { id: string }) {
     };
     timer = setTimeout(locate, 150);
     return () => clearTimeout(timer);
-  }, [settings.autoHighlight, auto.picks, visible]);
+  }, [settings.autoHighlightShow, auto.picks, visible]);
 
   // "출처 근처로 이동": scroll to the cited sentence and flash it.
   const [flash, setFlash] = useState<{
@@ -1198,8 +1210,8 @@ function Reader({ id }: { id: string }) {
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-gray-200 bg-white px-3">
         <button
           type="button"
-          aria-label={leftOpen ? "목차·썸네일 닫기" : "목차·썸네일 열기"}
-          title="목차·썸네일"
+          aria-label={leftOpen ? "왼쪽 패널 닫기" : "왼쪽 패널 열기"}
+          title="내 자료·목차"
           onClick={() => setLeftOpen((v) => !v)}
           className={cn(
             "rounded-lg p-1.5 hover:bg-gray-100",
@@ -1226,6 +1238,7 @@ function Reader({ id }: { id: string }) {
         >
           {paper?.title ?? "불러오는 중…"}
         </h1>
+        {paper && <PaperOrganize paper={paper} onChange={setPaper} />}
 
         <div className="flex items-center gap-1 rounded-lg border border-gray-200 px-1 text-xs">
           <button
@@ -1366,30 +1379,30 @@ function Reader({ id }: { id: string }) {
           <PenLine className="size-4" />
           <span className="max-md:hidden">필기</span>
         </button>
-        <button
-          type="button"
+        <AutoHighlightMenu
+          on={settings.autoHighlight}
           disabled={!textReady}
-          onClick={() => {
+          busy={auto.busy.size}
+          done={Object.keys(auto.picks).length}
+          total={sizes.length}
+          set={settings.autoHighlightSet}
+          onToggle={() => {
             update({ autoHighlight: !settings.autoHighlight });
             if (settings.autoHighlight) auto.stop();
           }}
-          className={cn(
-            "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium disabled:opacity-40",
-            settings.autoHighlight
-              ? "bg-violet-600 text-white"
-              : "text-gray-700 hover:bg-gray-100",
-          )}
-          title="AI가 핵심 문장(새로움·방법·결과)을 색으로 표시"
-          aria-pressed={settings.autoHighlight}
-        >
-          <Highlighter className="size-4" />
-          <span className="max-md:hidden">자동 하이라이트</span>
-          {auto.busy.size > 0 && (
-            <span className="size-1.5 animate-pulse rounded-full bg-current" />
-          )}
-        </button>
+          onAll={() =>
+            auto.request(
+              Array.from({ length: sizes.length }, (_, k) => k + 1),
+              false,
+            )
+          }
+          onSet={(v) => update({ autoHighlightSet: v })}
+        />
         <div className="h-5 w-px bg-gray-200" />
         <ProviderControls />
+        {paper && (
+          <ShareMenu paper={paper} pdf={pdf} translations={tr.saved} numPages={sizes.length} />
+        )}
         <button
           type="button"
           aria-label={panelOpen ? "패널 닫기" : "패널 열기"}
@@ -1412,12 +1425,17 @@ function Reader({ id }: { id: string }) {
       >
         {/* Pages */}
         <div className="flex min-h-0 min-w-0 flex-1">
-          {leftOpen && pdf && (
-            <LeftSidebar
+          {leftOpen && (
+            <ReaderNav
+              paperId={id}
               pdf={pdf}
               page={page}
               onJump={(n) => jump(n)}
               onClose={() => setLeftOpen(false)}
+              onOpenRelated={() => {
+                setPanelOpen(true);
+                setTab("related");
+              }}
             />
           )}
           {search.open && (
@@ -1568,9 +1586,13 @@ function Reader({ id }: { id: string }) {
                         flash?.page === i + 1 ? flash.rects : undefined
                       }
                       searchRects={searchRects.get(i + 1)}
+                      autoSet={settings.autoHighlightSet}
+                      autoLabels={settings.autoLabels}
                       autoRects={
-                        settings.autoHighlight
-                          ? autoRects.get(i + 1)
+                        settings.autoHighlightShow
+                          ? autoRects
+                              .get(i + 1)
+                              ?.filter((x) => settings.autoKinds.includes(x.k))
                           : undefined
                       }
                       overlay={
@@ -1586,8 +1608,9 @@ function Reader({ id }: { id: string }) {
                               translation={tr.live[i + 1] ?? tr.saved[i + 1]}
                               busy={tr.busy.has(i + 1)}
                               error={tr.errors[i + 1]}
-                              onTranslate={() => void tr.translate(i + 1)}
+                              onTranslate={() => void tr.translate(i + 1, true)}
                               className="absolute inset-0 z-[3] overflow-hidden bg-white"
+                              marks={marksOf(i + 1)}
                             />
                           )}
                           <DrawingLayer
@@ -1641,8 +1664,9 @@ function Reader({ id }: { id: string }) {
                         translation={tr.live[i + 1] ?? tr.saved[i + 1]}
                         busy={tr.busy.has(i + 1)}
                         error={tr.errors[i + 1]}
-                        onTranslate={() => void tr.translate(i + 1)}
+                        onTranslate={() => void tr.translate(i + 1, true)}
                         activeSeg={sync?.page === i + 1 ? sync.idx : null}
+                        marks={marksOf(i + 1)}
                         onSeg={(idx, pin) =>
                           linkFromTranslation(i + 1, idx, pin)
                         }
@@ -1663,7 +1687,7 @@ function Reader({ id }: { id: string }) {
                             ? settings.translationFontSize
                             : settings.fontSize
                         }
-                        onTranslate={() => void tr.translate(i + 1)}
+                        onTranslate={() => void tr.translate(i + 1, true)}
                         onTranslateAll={() =>
                           void tr.translateAll(sizes.length, i + 1)
                         }
@@ -1679,6 +1703,7 @@ function Reader({ id }: { id: string }) {
                         autoTranslate={settings.autoTranslate}
                         onAutoTranslate={(on) => update({ autoTranslate: on })}
                         activeSeg={sync?.page === i + 1 ? sync.idx : null}
+                        marks={marksOf(i + 1)}
                         onSegHover={(idx) =>
                           linkFromTranslation(i + 1, idx, false)
                         }
@@ -1875,6 +1900,8 @@ function Reader({ id }: { id: string }) {
               void auto.regenerate().then(() => auto.request([page, page + 1]));
             }}
             onJumpAuto={jumpToAuto}
+            onDeleteAuto={auto.remove}
+            paperTitle={paper?.title ?? "논문"}
             references={references}
             refSummaries={refSummaries}
             onRefSummary={saveRefSummary}

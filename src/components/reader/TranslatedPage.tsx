@@ -8,14 +8,14 @@ import { findInNorm, parseAligned, type AlignedSeg } from "./alignment";
 import { InlineMarkdown } from "./Markdown";
 
 /** A text item of the page in page fractions. */
-interface Item {
+export interface Item {
   x: number;
   y: number;
   w: number;
   h: number;
 }
 
-interface PageText {
+export interface PageText {
   items: Item[];
   strs: string[]; // item text
   norm: string; // normalized page text (same rules as the text-layer index)
@@ -23,7 +23,7 @@ interface PageText {
 }
 
 /** A translated paragraph: where the source text was, and what replaces it. */
-interface Block {
+export interface Block {
   key: string;
   items: number[];
   box: Item;
@@ -40,7 +40,7 @@ const textCache = new WeakMap<
 >();
 
 /** Page text with item boxes, from pdf.js (no DOM needed). */
-function pageText(pdf: PDFDocumentProxy, n: number): Promise<PageText> {
+export function pageText(pdf: PDFDocumentProxy, n: number): Promise<PageText> {
   let byPage = textCache.get(pdf);
   if (!byPage) textCache.set(pdf, (byPage = new Map()));
   const hit = byPage.get(n);
@@ -112,7 +112,7 @@ function mainRun(ids: number[], items: Item[]): number[] {
 }
 
 /** Groups aligned sentences into paragraph blocks positioned over their source lines. */
-function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
+export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
   let cursor = 0;
   const located = segs.map((seg) => {
     const r = findInNorm(text.norm, seg.s, cursor);
@@ -238,8 +238,24 @@ function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
   return out;
 }
 
+/** Paints over the source text of translated blocks with the paper colour around each block. */
+export function eraseSource(ctx: CanvasRenderingContext2D, blocks: Block[], text: PageText, W: number, H: number) {
+  const sample = (x: number, y: number) => {
+    const d = ctx.getImageData(Math.max(0, Math.min(W - 1, Math.round(x))), Math.max(0, Math.min(H - 1, Math.round(y))), 1, 1).data;
+    return `rgb(${d[0]},${d[1]},${d[2]})`;
+  };
+  for (const b of blocks) {
+    ctx.fillStyle = sample(b.box.x * W - 3, b.box.y * H - 3);
+    for (const k of b.items) {
+      const it = text.items[k];
+      const pad = it.h * H * 0.08;
+      ctx.fillRect(it.x * W - pad, it.y * H - pad, it.w * W + pad * 2, it.h * H + pad * 2);
+    }
+  }
+}
+
 /** Blank paper right below each block (page fraction), measured on the original rendering. */
-function measureGrow(
+export function measureGrow(
   blocks: Block[],
   src: HTMLCanvasElement,
 ): Record<string, number> {
@@ -286,6 +302,7 @@ function FittedText({
   pageW,
   pageH,
   activeSeg,
+  marks,
   onSeg,
 }: {
   block: Block;
@@ -293,6 +310,7 @@ function FittedText({
   pageW: number;
   pageH: number;
   activeSeg: number | null;
+  marks?: Record<number, React.CSSProperties>;
   onSeg?: (idx: number | null, pin: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -349,6 +367,7 @@ function FittedText({
               "cursor-pointer rounded-[2px] transition-colors " +
               (activeSeg === part.i ? "bg-sky-200/80" : "hover:bg-sky-100")
             }
+            style={activeSeg === part.i ? undefined : marks?.[part.i]}
           >
             <InlineMarkdown>{part.t}</InlineMarkdown>
           </span>
@@ -375,6 +394,7 @@ export function TranslatedPage({
   error,
   onTranslate,
   activeSeg = null,
+  marks,
   onSeg,
   className,
 }: {
@@ -390,6 +410,8 @@ export function TranslatedPage({
   onTranslate: () => void;
   /** Sentence linked to the original page (from either side). */
   activeSeg?: number | null;
+  /** Highlight styles mirrored from the source sentences. */
+  marks?: Record<number, React.CSSProperties>;
   onSeg?: (idx: number | null, pin: boolean) => void;
   className?: string;
 }) {
@@ -460,31 +482,7 @@ export function TranslatedPage({
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     ctx.drawImage(src, 0, 0);
-    const W = src.width;
-    const H = src.height;
-    const sample = (x: number, y: number) => {
-      const d = ctx.getImageData(
-        Math.max(0, Math.min(W - 1, Math.round(x))),
-        Math.max(0, Math.min(H - 1, Math.round(y))),
-        1,
-        1,
-      ).data;
-      return `rgb(${d[0]},${d[1]},${d[2]})`;
-    };
-    for (const b of blocks) {
-      // Paper colour just outside the block (usually white).
-      ctx.fillStyle = sample(b.box.x * W - 3, b.box.y * H - 3);
-      for (const k of b.items) {
-        const it = text!.items[k];
-        const pad = it.h * H * 0.08;
-        ctx.fillRect(
-          it.x * W - pad,
-          it.y * H - pad,
-          it.w * W + pad * 2,
-          it.h * H + pad * 2,
-        );
-      }
-    }
+    if (text) eraseSource(ctx, blocks, text, src.width, src.height);
   }, [blocks, pristine, rendered, text]);
 
   const done = blocks.length > 0;
@@ -513,6 +511,7 @@ export function TranslatedPage({
               pageW={width}
               pageH={height}
               activeSeg={activeSeg}
+              marks={marks}
               onSeg={onSeg}
             />
           ))}
