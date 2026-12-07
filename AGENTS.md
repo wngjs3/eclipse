@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Eclipse
 
-Local PDF paper reader. Papers and all per-paper data live on disk in `.eclipse/`. AI features (explain, translate, page translation, figure/equation explanation, summary, chat) run the locally signed-in `claude` (Claude Code) or `codex` (Codex CLI) — no API keys. See README.md (Korean) for usage.
+Local PDF paper reader. Papers and all per-paper data live on disk in `~/Eclipse/` (outside the app folder; `ECLIPSE_LIBRARY_DIR` overrides; an old in-repo `.eclipse/` is copied there once). AI features (explain, translate, page translation, figure/equation explanation, summary, chat) run the locally signed-in `claude` (Claude Code) or `codex` (Codex CLI) — no API keys. See README.md (Korean) for usage.
 
 ## Commands
 - `npm run dev` — dev server on http://127.0.0.1:3000

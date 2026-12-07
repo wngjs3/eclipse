@@ -1,6 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile, rename } from "node:fs/promises";
+import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { ChatMessage, ExplanationEntry, PaperMeta } from "./types";
 
@@ -14,9 +16,32 @@ import type { ChatMessage, ExplanationEntry, PaperMeta } from "./types";
  *   <root>/<id>/explanations.json
  *   <root>/<id>/translations.json  { [page]: markdown }
  */
+/**
+ * The library lives outside the app folder (default: ~/Eclipse), so deleting, re-cloning or
+ * updating the app never touches your papers. ECLIPSE_LIBRARY_DIR overrides it.
+ */
 export const LIBRARY_ROOT = path.resolve(
-  /*turbopackIgnore: true*/ process.env.ECLIPSE_LIBRARY_DIR ?? path.join(/*turbopackIgnore: true*/ process.cwd(), ".eclipse"),
+  /*turbopackIgnore: true*/ process.env.ECLIPSE_LIBRARY_DIR ?? path.join(/*turbopackIgnore: true*/ os.homedir(), "Eclipse"),
 );
+
+/** Older versions kept the library inside the app folder (`.eclipse`); copy it over once. */
+function migrateLegacyLibrary() {
+  if (process.env.ECLIPSE_LIBRARY_DIR) return;
+  const legacy = path.join(/*turbopackIgnore: true*/ process.cwd(), ".eclipse");
+  try {
+    if (!existsSync(path.join(legacy, "library.json")) || existsSync(path.join(LIBRARY_ROOT, "library.json"))) return;
+    mkdirSync(LIBRARY_ROOT, { recursive: true });
+    cpSync(legacy, LIBRARY_ROOT, { recursive: true, errorOnExist: false, force: false });
+    writeFileSync(
+      path.join(legacy, "MOVED.txt"),
+      `이 폴더의 논문과 기록은 ${LIBRARY_ROOT} 로 복사되었고, 이제 그곳을 사용합니다.\n확인한 뒤에는 이 .eclipse 폴더를 지워도 됩니다.\n`,
+    );
+    console.log(`[Eclipse] library copied from ${legacy} to ${LIBRARY_ROOT}`);
+  } catch (e) {
+    console.error(`[Eclipse] could not copy the old library (${legacy}):`, e);
+  }
+}
+migrateLegacyLibrary();
 
 const ID_RE = /^[a-f0-9-]{36}$/;
 

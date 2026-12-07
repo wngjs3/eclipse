@@ -11,6 +11,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -111,6 +112,7 @@ async function start(dev) {
   process.on("SIGTERM", stop);
   if (await waitUntilUp(child)) {
     say(`준비됐어요 → \x1b[1m${URL_}\x1b[0m   (끄려면 Ctrl+C)`);
+    say(`논문과 기록 저장 위치: ${process.env.ECLIPSE_LIBRARY_DIR ?? path.join(os.homedir(), "Eclipse")}`);
     openBrowser(URL_);
   } else if (child.exitCode !== null) {
     console.error("✖ 서버가 시작되지 않았어요. 위 오류 메시지를 확인해 주세요.");

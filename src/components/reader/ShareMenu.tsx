@@ -196,7 +196,7 @@ export function ShareMenu({
                   </>
                 )}
                 <dt className="text-gray-500">저장 위치</dt>
-                <dd className="font-mono break-all">.eclipse/{paper.id}/</dd>
+                <dd className="font-mono break-all">~/Eclipse/{paper.id}/</dd>
               </dl>
             )}
             <div className="flex gap-1.5">

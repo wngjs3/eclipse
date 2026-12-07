@@ -135,10 +135,12 @@ Eclipse 확장은 Chrome에서 보고 있는 논문 PDF를 로컬 Eclipse로 바
 
 ## 저장 위치
 
-모든 데이터는 프로젝트 폴더의 `.eclipse/` 에 저장됩니다(`ECLIPSE_LIBRARY_DIR` 로 변경 가능, git에는 올라가지 않음).
+논문과 모든 기록은 **홈 폴더의 `Eclipse` 폴더**(macOS: `/Users/<이름>/Eclipse`, Windows: `C:\Users\<이름>\Eclipse`)에 저장됩니다. 앱 폴더 밖이라 **앱 폴더를 지우거나 다시 받아도, 업데이트해도 그대로 남아요.** 위치를 바꾸려면 환경 변수 `ECLIPSE_LIBRARY_DIR` 를 쓰세요. 백업은 이 폴더를 통째로 복사하면 됩니다.
+
+> 예전 버전은 앱 폴더 안 `.eclipse` 에 저장했어요. 새 버전을 처음 켤 때 그 폴더가 앱 폴더 안에 있으면 자동으로 `~/Eclipse` 로 복사합니다.
 
 ```
-.eclipse/
+~/Eclipse/
   library.json             논문 목록
   <id>/paper.pdf
   <id>/text.json           페이지별 추출 텍스트

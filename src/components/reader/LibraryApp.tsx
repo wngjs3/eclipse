@@ -297,8 +297,8 @@ function Library() {
               {currentFolder
                 ? ` (지금은 "${leaf(currentFolder)}" 폴더에 저장)`
                 : ""}
-              . 파일과 요약·번역·채팅 기록은 이 컴퓨터의 <code>.eclipse</code>{" "}
-              폴더에 저장됩니다.
+              . 논문과 요약·번역·채팅 기록은 이 컴퓨터의 홈 폴더 안{" "}
+              <code>Eclipse</code> 폴더에 저장돼서, 앱을 지우거나 업데이트해도 그대로 남아요.
             </p>
             {busy && (
               <p className="mt-3 flex items-center gap-2 text-sm text-gray-600">
