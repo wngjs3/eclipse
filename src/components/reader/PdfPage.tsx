@@ -6,6 +6,8 @@ import type { Highlight } from "@/lib/reader/types";
 import { HIGHLIGHT_COLORS } from "./highlights";
 import { AUTO_STYLE, autoLineStyle, type AutoRects } from "./useAutoHighlights";
 import type { AutoHighlightSet } from "./settings";
+import { attachSelection } from "./textLayerSelection";
+import "./pdf-text-layer.css";
 
 export interface PageSize {
   width: number; // PDF points at scale 1
@@ -70,6 +72,8 @@ export function PdfPage({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
+  const detachSelection = useRef<(() => void) | null>(null);
+  useEffect(() => () => detachSelection.current?.(), []);
   const [rendered, setRendered] = useState<number | null>(null);
   const [drag, setDrag] = useState<{
     x0: number;
@@ -106,6 +110,8 @@ export function PdfPage({
       }
       if (cancelled || !textRef.current) return;
       const { TextLayer } = await import("pdfjs-dist");
+      detachSelection.current?.();
+      detachSelection.current = null;
       textRef.current.replaceChildren();
       const layer = new TextLayer({
         textContentSource: page.streamTextContent(),
@@ -113,7 +119,9 @@ export function PdfPage({
         viewport,
       });
       await layer.render().catch(() => undefined);
-      if (!cancelled) setRendered(scale);
+      if (cancelled || !textRef.current) return;
+      detachSelection.current = attachSelection(textRef.current);
+      setRendered(scale);
     })();
     return () => {
       cancelled = true;

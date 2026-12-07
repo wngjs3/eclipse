@@ -175,4 +175,4 @@ Next.js 16 · React 19 · Tailwind CSS v4 · pdf.js 기반이며, 폰트는 Pret
 
 ## 라이선스
 
-MIT — `LICENSE` 파일을 보세요. 사용한 오픈소스: pdf.js(Apache-2.0), pdf-lib(MIT), lucide(ISC), Pretendard(SIL OFL 1.1) 등.
+MIT — `LICENSE` 파일을 보세요. 사용한 오픈소스: pdf.js(Apache-2.0, 텍스트 레이어 CSS·선택 처리 코드 일부를 `src/components/reader/pdf-text-layer.css`, `textLayerSelection.ts`에 가져와 씀), pdf-lib(MIT), lucide(ISC), Pretendard(SIL OFL 1.1) 등.
