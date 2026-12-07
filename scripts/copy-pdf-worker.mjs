@@ -4,8 +4,17 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 const require = createRequire(import.meta.url);
-const src = path.join(path.dirname(require.resolve("pdfjs-dist/package.json")), "build", "pdf.worker.min.mjs");
-const dest = path.join(process.cwd(), "public", "pdfjs", "pdf.worker.min.mjs");
+let pkg;
+try {
+  pkg = require.resolve("pdfjs-dist/package.json");
+} catch {
+  // e.g. `npm link` before `npm install`: the `eclipse` command installs and copies later.
+  console.log("pdfjs-dist is not installed yet; skipping the pdf.js worker copy");
+  process.exit(0);
+}
+const src = path.join(path.dirname(pkg), "build", "pdf.worker.min.mjs");
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const dest = path.join(root, "public", "pdfjs", "pdf.worker.min.mjs");
 mkdirSync(path.dirname(dest), { recursive: true });
 copyFileSync(src, dest);
-console.log(`copied pdf.js worker -> ${path.relative(process.cwd(), dest)}`);
+console.log(`copied pdf.js worker -> ${path.relative(root, dest)}`);
