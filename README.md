@@ -2,14 +2,44 @@
 
 Eclipse는 PDF 논문을 내 컴퓨터에 모아두고, 읽으면서 AI로 설명·번역·요약·채팅을 쓰는 로컬 논문 리더입니다. AI는 **이 컴퓨터에 로그인된 `claude`(Claude Code) 또는 `codex`(Codex CLI)** 를 그대로 실행하므로 별도 API 키가 필요 없고, 각 구독 플랜 사용량으로 처리됩니다.
 
-## 실행
+## 설치와 실행
+
+**처음 한 번** (터미널에서 차례로):
 
 ```bash
+git clone https://github.com/wngjs3/eclipse.git
+cd eclipse
 npm install
-npm run dev
+npm link
 ```
 
-브라우저에서 http://127.0.0.1:3000 을 엽니다.
+`npm link` 는 어디서든 쓸 수 있는 `eclipse` 명령을 만들어 줍니다. (권한 오류가 나면 `sudo npm link`)
+
+**실행할 때마다** — 어느 폴더에서든:
+
+```bash
+eclipse
+```
+
+처음엔 앱을 준비하느라 1~2분 걸리고, 준비되면 브라우저가 자동으로 http://127.0.0.1:3000 을 엽니다. 쓰는 동안 터미널 창은 열어 두고, 끌 때는 **Ctrl + C**.
+
+**업데이트** — 새 버전이 올라오면:
+
+```bash
+eclipse update
+```
+
+최신 코드를 받고(`git pull`) 다시 준비합니다. 그다음 `eclipse` 로 실행하고, 크롬 확장은 `chrome://extensions` 에서 Eclipse의 **새로고침(↻)** 을 한 번 눌러 주세요.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `eclipse` | 실행하고 브라우저 열기 (이미 켜져 있으면 브라우저만 열기) |
+| `eclipse update` | 최신 버전 받기 후 다시 준비 |
+| `eclipse dev` | 개발 모드 (코드를 고칠 때) |
+| `eclipse --port 3001` | 다른 포트로 실행 |
+| `eclipse --no-open` | 브라우저 자동 열기 끄기 |
+
+`eclipse` 명령 없이 직접 실행하려면 `npm run dev` 후 http://127.0.0.1:3000 을 열어도 됩니다.
 
 필요한 것:
 

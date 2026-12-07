@@ -16,6 +16,8 @@ export interface ReaderSettings {
   codexEffort: Effort | "";
   lang: string;
   panelPosition: "right" | "bottom";
+  /** Reader's left panel (내 자료·목차) open. */
+  leftPanel: boolean;
   panelWidth: number; // px, when on the right
   panelHeight: number; // px, when at the bottom
   theme: "light" | "dark";
@@ -61,6 +63,7 @@ const DEFAULTS: ReaderSettings = {
   codexEffort: "",
   lang: "한국어",
   panelPosition: "right",
+  leftPanel: true,
   panelWidth: 420,
   panelHeight: 380,
   theme: "light",

@@ -22,6 +22,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { timeAgo } from "./ReaderNav";
 import { cn } from "@/lib/utils";
 import type { PaperMeta } from "@/lib/reader/types";
 import { api } from "./client-api";
@@ -319,6 +320,9 @@ function Library() {
             )}
           </section>
 
+          {view.kind === "all" && !query.trim() && (
+            <ContinueReading papers={papers ?? []} />
+          )}
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <h2 className="text-lg font-semibold">
               {viewTitle}{" "}
@@ -952,5 +956,44 @@ function PaperCard({
         )}
       </div>
     </li>
+  );
+}
+
+/** "이어 읽기": the papers opened most recently, with where you left off. */
+function ContinueReading({ papers }: { papers: PaperMeta[] }) {
+  const recent = papers
+    .filter((p) => p.lastOpenedAt)
+    .sort((a, b) => b.lastOpenedAt!.localeCompare(a.lastOpenedAt!))
+    .slice(0, 4);
+  if (recent.length === 0) return null;
+  return (
+    <section className="mt-6" data-continue-reading>
+      <h2 className="mb-2.5 flex items-center gap-1.5 text-sm font-semibold text-gray-700">
+        <Clock className="size-4 text-gray-400" /> 이어 읽기
+      </h2>
+      <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+        {recent.map((p) => {
+          const progress = p.pages > 0 ? Math.round((p.lastPage / p.pages) * 100) : 0;
+          return (
+            <Link
+              key={p.id}
+              href={`/paper/${p.id}`}
+              className="flex flex-col rounded-xl border border-gray-200 bg-white p-3 transition-shadow hover:shadow-md"
+            >
+              <span className="line-clamp-2 text-[13px] leading-5 font-semibold text-gray-900">{p.title}</span>
+              <span className="mt-auto pt-2 text-[11px] text-gray-500">
+                {timeAgo(p.lastOpenedAt)} · {p.lastPage}
+                {p.pages ? `/${p.pages}` : ""}쪽
+              </span>
+              {p.pages > 0 && (
+                <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-gray-100">
+                  <span className="block h-full rounded-full bg-violet-500" style={{ width: `${progress}%` }} />
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </div>
+    </section>
   );
 }

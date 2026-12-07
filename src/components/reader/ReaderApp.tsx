@@ -160,7 +160,15 @@ function Reader({ id }: { id: string }) {
   const [chatSeed, setChatSeed] = useState<string | null>(null);
   const [translateMode, setTranslateMode] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  const [leftOpen, setLeftOpen] = useState(false);
+  // Open by default on wide screens; the reader's choice is remembered.
+  const [narrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 1100);
+  const [leftNarrow, setLeftNarrow] = useState(false); // small screens: closed unless opened now
+  const leftOpen = narrow ? leftNarrow : settings.leftPanel;
+  const setLeftOpen = (v: boolean | ((cur: boolean) => boolean)) => {
+    const next = typeof v === "function" ? v(leftOpen) : v;
+    if (narrow) setLeftNarrow(next);
+    else update({ leftPanel: next });
+  };
   const [saveOpen, setSaveOpen] = useState(false);
   const [search, setSearch] = useState<{
     open: boolean;
