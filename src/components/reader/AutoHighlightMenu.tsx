@@ -67,7 +67,7 @@ export function AutoHighlightMenu({
           <div className="flex items-stretch border-b border-gray-100">
             <div className="flex-1 px-4 py-3.5">
               <div className="text-[15px] font-bold">자동 하이라이트</div>
-              <p className="mt-0.5 text-xs leading-5 text-gray-500">AI가 논문의 핵심을 자동으로 하이라이트합니다</p>
+              <p className="mt-0.5 text-xs leading-5 text-gray-500">읽는 페이지마다 핵심 문장을 AI가 골라 색으로 표시해요</p>
               {on && (
                 <p className="mt-1.5 flex items-center gap-1.5 text-xs text-gray-500">
                   {busy > 0 && <Loader2 className="size-3.5 animate-spin" />}

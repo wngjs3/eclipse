@@ -132,7 +132,7 @@ function SourcePopover({ source, anchor, src, onClose }: { source: Source; ancho
       <p className="mt-1.5 max-h-48 overflow-y-auto text-[14px] leading-6 text-gray-900">
         {info ? info.sentence : <Loader2 className="size-4 animate-spin text-gray-400" />}
       </p>
-      <p className="mt-3 text-[11px] leading-4 text-gray-400">PDF 품질에 따라 정확한 출처 문장 대신 주변 문장이나 단락으로 이동할 수 있어요.</p>
+      <p className="mt-3 text-[11px] leading-4 text-gray-400">PDF에 따라 위치가 조금 어긋나 근처 문단으로 이동할 수도 있어요.</p>
       <div className="mt-3 flex justify-end gap-1.5 text-[13px]">
         <button
           type="button"
@@ -405,7 +405,7 @@ export function Composer({
               }
             }}
             rows={Math.min(8, Math.max(2, input.split("\n").length))}
-            placeholder="무엇이든 질문하세요."
+            placeholder="이 논문에 대해 물어보세요"
             aria-label="질문 입력"
             className="max-h-48 min-h-12 flex-1 resize-none bg-transparent text-[15px] leading-6 outline-none placeholder:text-gray-400"
           />
