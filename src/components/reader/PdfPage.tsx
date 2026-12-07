@@ -113,8 +113,21 @@ export function PdfPage({
       detachSelection.current?.();
       detachSelection.current = null;
       textRef.current.replaceChildren();
+      // Lay the invisible text out in the PDF's own embedded fonts (loaded by the canvas render
+      // above) instead of a generic serif/sans substitute, so every character sits on its glyph —
+      // otherwise selection and highlights drift by a few letters along a line.
+      const textContent = await page.getTextContent();
+      if (cancelled || !textRef.current) return;
+      for (const [name, style] of Object.entries(textContent.styles)) {
+        const fallback = style.fontFamily || "sans-serif";
+        try {
+          if (document.fonts.check(`12px "${name}"`)) style.fontFamily = `"${name}", ${fallback}`;
+        } catch {
+          /* unusual font name: keep the substitute */
+        }
+      }
       const layer = new TextLayer({
-        textContentSource: page.streamTextContent(),
+        textContentSource: textContent,
         container: textRef.current,
         viewport,
       });
