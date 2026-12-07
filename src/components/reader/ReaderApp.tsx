@@ -71,10 +71,13 @@ import {
 import { LinkPreview } from "./LinkPreview";
 import { TranslatedPage } from "./TranslatedPage";
 import { PaperOrganize } from "./PaperOrganize";
+import { EditableTitle } from "./EditableTitle";
 import { SaveToLibraryDialog } from "./SaveToLibraryDialog";
 import { AutoHighlightMenu } from "./AutoHighlightMenu";
 import { ShareMenu } from "./ShareMenu";
 import { segMarks } from "./segMarks";
+import { titleFromFirstPage } from "./titleFromPage";
+import { arxivIdOf, isPlaceholderTitle, sameTitle } from "@/lib/reader/paperTitle";
 import type { TranslateLayout } from "./settings";
 import {
   DrawingLayer,
@@ -301,6 +304,7 @@ function Reader({ id }: { id: string }) {
             !/^(untitled|microsoft word|\(?anonymous\)?$)/i.test(pdfTitle)
           )
             patch.title = pdfTitle;
+            patch.titleSource = "pdf";
           const pdfAuthor = info?.Author?.trim();
           if (
             pdfAuthor &&
@@ -764,25 +768,40 @@ function Reader({ id }: { id: string }) {
   }, [search.open, search.query, search.cur, search.counts, scale]);
 
   // Fill in authors / year once (PDF metadata is often empty, so ask the scholar lookup).
+  // Title, authors and year: arXiv / Semantic Scholar first, else the biggest text on page 1.
+  // Runs once per open when they are missing or the title is just the file name.
   const lookedUp = useRef(false);
   useEffect(() => {
-    if (!paper || !textReady || lookedUp.current || paper.authors !== undefined)
-      return;
+    if (!paper || !textReady || lookedUp.current) return;
+    const placeholder = isPlaceholderTitle(paper.title, paper.fileName);
+    const auto = paper.titleSource === undefined || paper.titleSource === "file" || paper.titleSource === "page";
+    if (paper.authors !== undefined && !(placeholder || (auto && paper.titleSource === "page"))) return;
     lookedUp.current = true;
-    const arxiv = /(\d{4}\.\d{4,5})/.exec(paper.source ?? "")?.[1] ?? null;
-    void api
-      .lookup({ arxiv, title: arxiv ? null : paper.title })
-      .then((l) => {
-        const names = l.found ? l.authors : [];
-        const authors =
-          names.length > 3
-            ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명`
-            : names.join(", ");
-        return api.updatePaper(id, { authors, year: l.found ? l.year : null });
-      })
-      .then(setPaper)
-      .catch(() => undefined);
-  }, [paper, textReady, id]);
+    void (async () => {
+      const pageTitle = placeholder && pdf ? await titleFromFirstPage(pdf).catch(() => null) : null;
+      const arxiv = arxivIdOf(paper.source, paper.fileName, paper.title);
+      const query = pageTitle ?? (placeholder ? null : paper.title);
+      const l = arxiv || query ? await api.lookup({ arxiv, title: arxiv ? null : query }).catch(() => null) : null;
+      const patch: Partial<PaperMeta> = {};
+      if (l?.found && (paper.authors === undefined || placeholder || !paper.authors)) {
+        const names = l.authors;
+        patch.authors = names.length > 3 ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명` : names.join(", ");
+        patch.year = l.year;
+      } else if (paper.authors === undefined) {
+        patch.authors = "";
+        patch.year = null;
+      }
+      const trusted = l?.found && l.title && (arxiv || (query && sameTitle(l.title, query)));
+      if (auto && trusted && l?.title) {
+        patch.title = l.title;
+        patch.titleSource = "lookup";
+      } else if (placeholder && pageTitle) {
+        patch.title = pageTitle;
+        patch.titleSource = "page";
+      }
+      if (Object.keys(patch).length) setPaper(await api.updatePaper(id, patch));
+    })().catch(() => undefined);
+  }, [paper, textReady, id, pdf]);
 
   // AI auto highlight: ask for the current and next page whenever the reader moves.
   useEffect(() => {
@@ -1242,12 +1261,7 @@ function Reader({ id }: { id: string }) {
           </span>
         </Link>
         <div className="h-5 w-px bg-gray-200" />
-        <h1
-          className="min-w-0 flex-1 truncate text-sm font-medium text-gray-800"
-          title={paper?.title}
-        >
-          {paper?.title ?? "불러오는 중…"}
-        </h1>
+        <EditableTitle paper={paper} onSaved={setPaper} />
         {paper && <PaperOrganize paper={paper} onOpen={() => setSaveOpen(true)} />}
 
         <div className="flex items-center gap-1 rounded-lg border border-gray-200 px-1 text-xs">

@@ -33,6 +33,10 @@ export interface PaperMeta {
   favorite?: boolean;
   authors?: string;
   year?: number | null;
+  /** Where the title came from; a title the reader typed is never replaced automatically. */
+  titleSource?: "file" | "pdf" | "page" | "lookup" | "user";
+  /** Short personal note: why this paper matters. */
+  memo?: string;
 }
 
 export interface ChatMessage {

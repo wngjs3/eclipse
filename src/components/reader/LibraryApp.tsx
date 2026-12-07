@@ -14,6 +14,7 @@ import {
   Pencil,
   Search,
   Star,
+  StickyNote,
   Tag,
   Trash2,
   Upload,
@@ -175,7 +176,7 @@ function Library() {
       if (view.kind === "tag" && !(p.tags ?? []).includes(view.tag))
         return false;
       if (!q) return true;
-      return [p.title, p.authors ?? "", p.fileName, ...(p.tags ?? [])].some(
+      return [p.title, p.authors ?? "", p.fileName, p.memo ?? "", ...(p.tags ?? [])].some(
         (s) => s.toLowerCase().includes(q),
       );
     });
@@ -748,7 +749,7 @@ function PaperCard({
   onTag: (tag: string) => void;
   onDeleted: () => void;
 }) {
-  const [editing, setEditing] = useState<"title" | "tags" | null>(null);
+  const [editing, setEditing] = useState<"title" | "tags" | "memo" | null>(null);
   const [menu, setMenu] = useState(false);
   const [title, setTitle] = useState(paper.title);
   const progress =
@@ -770,7 +771,7 @@ function PaperCard({
             className="relative z-10 flex-1"
             onSubmit={(e) => {
               e.preventDefault();
-              onPatch({ title });
+              onPatch({ title, titleSource: "user" });
               setEditing(null);
             }}
           >
@@ -798,6 +799,50 @@ function PaperCard({
           {paper.authors && paper.year ? " · " : ""}
           {paper.year}
         </p>
+      )}
+      {editing === "memo" ? (
+        <form
+          className="relative z-10 mt-2 pl-8"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const v = (e.currentTarget.elements.namedItem("memo") as HTMLTextAreaElement).value;
+            onPatch({ memo: v.trim() });
+            setEditing(null);
+          }}
+        >
+          <textarea
+            name="memo"
+            autoFocus
+            rows={3}
+            defaultValue={paper.memo ?? ""}
+            placeholder="이 논문이 왜 중요한지 적어 두세요 (⌘/Ctrl+Enter로 저장)"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setEditing(null);
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
+            }}
+            className="w-full resize-none rounded border border-violet-300 px-2 py-1 text-xs leading-5 outline-none"
+          />
+          <div className="mt-1 flex justify-end gap-1 text-xs">
+            <button type="button" onClick={() => setEditing(null)} className="rounded px-2 py-0.5 text-gray-500 hover:bg-gray-100">
+              취소
+            </button>
+            <button type="submit" className="rounded bg-violet-600 px-2 py-0.5 font-medium text-white">
+              저장
+            </button>
+          </div>
+        </form>
+      ) : (
+        paper.memo && (
+          <button
+            type="button"
+            onClick={() => setEditing("memo")}
+            title="메모 수정"
+            className="relative z-10 mt-2 ml-8 block rounded-lg bg-amber-50 px-2.5 py-1.5 text-left text-xs leading-5 whitespace-pre-line text-amber-900 hover:bg-amber-100"
+            data-paper-memo
+          >
+            {paper.memo}
+          </button>
+        )
       )}
       {editing === "tags" ? (
         <form
@@ -917,6 +962,16 @@ function PaperCard({
               }}
             >
               <Tag className="size-3.5" /> 태그 편집
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-gray-100"
+              onClick={() => {
+                setMenu(false);
+                setEditing("memo");
+              }}
+            >
+              <StickyNote className="size-3.5" /> {paper.memo ? "메모 수정" : "메모 달기"}
             </button>
             <label className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-gray-100">
               <FolderInput className="size-3.5 shrink-0" />

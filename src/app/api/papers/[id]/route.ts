@@ -19,7 +19,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/papers/[
   return paper ? Response.json(paper) : Response.json({ error: "not found" }, { status: 404 });
 }
 
-const EDITABLE: (keyof PaperMeta)[] = ["title", "lastPage", "lastOpenedAt", "pages", "folder", "tags", "favorite", "authors", "year"];
+const EDITABLE: (keyof PaperMeta)[] = ["title", "lastPage", "lastOpenedAt", "pages", "folder", "tags", "favorite", "authors", "year", "titleSource", "memo"];
 
 export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/papers/[id]">) {
   const denied = assertLocal(request);
@@ -38,7 +38,9 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<"/api/papers
         : [];
     if ("favorite" in patch) patch.favorite = !!patch.favorite;
     if ("authors" in patch) patch.authors = String(patch.authors ?? "").slice(0, 500);
+    if ("memo" in patch) patch.memo = String(patch.memo ?? "").slice(0, 2000);
     if ("year" in patch) patch.year = Number.isInteger(patch.year) ? patch.year : null;
+    if ("titleSource" in patch && !["file", "pdf", "page", "lookup", "user"].includes(String(patch.titleSource))) delete patch.titleSource;
     const paper = await updatePaper(id, patch);
     return paper ? Response.json(paper) : Response.json({ error: "not found" }, { status: 404 });
   } catch (e) {
