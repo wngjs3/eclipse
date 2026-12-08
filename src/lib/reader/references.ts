@@ -103,7 +103,8 @@ function guessTitle(text: string): string | null {
   const parts = text.split(/(?<=[\p{Ll})]{2})\.\s+(?=[\p{Lu}0-9“"])/u);
   const venue = /^(in\b|proc|proceedings|advances in|arxiv|preprint|journal|transactions|ieee|acm|springer|conference|workshop)/i;
   for (let i = 1; i < parts.length; i++) {
-    const p = parts[i].trim();
+    // ACM style puts the year first: "Authors. 2022. Title. Venue."
+    const p = parts[i].trim().replace(/^(?:19|20)\d{2}[a-z]?\.\s+/, "");
     if (p.length >= 8 && /\s/.test(p) && !venue.test(p)) return p.replace(/[.]$/, "");
   }
   return null;

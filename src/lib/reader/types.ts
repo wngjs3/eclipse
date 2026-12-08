@@ -135,6 +135,8 @@ export interface Reference {
 export interface ReferenceList {
   style: "numeric" | "author-year" | "none";
   items: Reference[];
+  /** Parser version; cached lists from an older parser are re-parsed. */
+  v?: number;
 }
 
 /** Metadata about a cited paper from Semantic Scholar / arXiv. */

@@ -1,4 +1,5 @@
 import "server-only";
+import { sameTitle } from "./paperTitle";
 import { readCache, saveCache } from "./storage";
 import type { PaperLookup } from "./types";
 
@@ -56,10 +57,12 @@ export async function getJson<T>(url: string): Promise<T | null> {
   // Optional free key from semanticscholar.org raises the shared rate limit.
   const headers: Record<string, string> = { ...UA };
   if (process.env.S2_API_KEY && url.includes("semanticscholar.org")) headers["x-api-key"] = process.env.S2_API_KEY;
-  let res = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
-  if (res.status === 429) {
-    await new Promise((r) => setTimeout(r, 1200));
-    res = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
+  let res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+  // The free shared limit answers 429 in bursts: back off a little, twice.
+  for (const wait of [1500, 3000]) {
+    if (res.status !== 429) break;
+    await new Promise((r) => setTimeout(r, wait));
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
   }
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
@@ -84,15 +87,46 @@ export async function semanticScholar(q: { arxivId?: string; doi?: string; title
   return null;
 }
 
+// arXiv asks for at most one API request every 3 seconds; queue them so a page full of citations
+// doesn't get "429 Too Many Requests".
+type ArxivJob = { url: string; resolve: (r: Response) => void; reject: (e: unknown) => void };
+const arxivJobs: { urgent: ArxivJob[]; normal: ArxivJob[] } = { urgent: [], normal: [] };
+let arxivBusy = false;
+async function arxivPump() {
+  if (arxivBusy) return;
+  arxivBusy = true;
+  try {
+    for (;;) {
+      const job = arxivJobs.urgent.shift() ?? arxivJobs.normal.shift();
+      if (!job) break;
+      try {
+        job.resolve(await fetch(job.url, { headers: UA, signal: AbortSignal.timeout(10000) }));
+      } catch (e) {
+        job.reject(e);
+      }
+      await new Promise((r) => setTimeout(r, 3100));
+    }
+  } finally {
+    arxivBusy = false;
+  }
+}
+/** `urgent`: a reader clicked "원문 보기" — goes ahead of background metadata lookups. */
+export function arxivFetch(url: string, urgent = false): Promise<Response> {
+  return new Promise<Response>((resolve, reject) => {
+    (urgent ? arxivJobs.urgent : arxivJobs.normal).push({ url, resolve, reject });
+    void arxivPump();
+  });
+}
+
 /** arXiv's Atom API: used when Semantic Scholar is rate-limited or has no match. */
-export async function arxiv(q: { arxivId?: string; title?: string }): Promise<PaperLookup | null> {
+export async function arxiv(q: { arxivId?: string; title?: string }, urgent = false): Promise<PaperLookup | null> {
   const query = q.arxivId
     ? `id_list=${encodeURIComponent(q.arxivId)}`
     : q.title
       ? `search_query=${encodeURIComponent(`ti:"${q.title.replace(/"/g, "")}"`)}&max_results=1`
       : null;
   if (!query) return null;
-  const res = await fetch(`https://export.arxiv.org/api/query?${query}`, { headers: UA, signal: AbortSignal.timeout(12000) });
+  const res = await arxivFetch(`https://export.arxiv.org/api/query?${query}`, urgent);
   if (!res.ok) throw new Error(`arxiv ${res.status}`);
   const xml = await res.text();
   const entry = /<entry>([\s\S]*?)<\/entry>/.exec(xml)?.[1];
@@ -190,9 +224,8 @@ async function arxivSimilar(title: string, selfId: string | null, terms: string[
   if (queries.length === 0) return [];
   const out: PaperLookup[] = [];
   for (const query of queries) {
-    const res = await fetch(
+    const res = await arxivFetch(
       `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(query)}&max_results=12&sortBy=relevance`,
-      { headers: UA, signal: AbortSignal.timeout(15000) },
     );
     if (!res.ok) throw new Error(`arxiv ${res.status}`);
     const xml = await res.text();
@@ -271,4 +304,58 @@ async function semanticScholarRaw(q: { arxivId?: string; title: string }): Promi
   }
   const r = await getJson<{ data?: S2Paper[] }>(`${base}/search/match?query=${encodeURIComponent(q.title)}&fields=${S2_FIELDS}`);
   return r?.data?.[0] ?? null;
+}
+
+// ---------- where to read a paper ----------
+
+/** arXiv title search on the title's main words (when the exact phrase doesn't match, e.g. punctuation). */
+async function arxivByWords(title: string): Promise<PaperLookup | null> {
+  const words = (title.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).slice(0, 7);
+  if (words.length < 2) return null;
+  const q = words.map((w) => `ti:${w}`).join(" AND ");
+  const res = await arxivFetch(`https://export.arxiv.org/api/query?search_query=${encodeURIComponent(q)}&max_results=5`, true);
+  if (!res.ok) return null;
+  const xml = await res.text();
+  for (const m of xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
+    const t = /<title>([\s\S]*?)<\/title>/.exec(m[1])?.[1]?.replace(/\s+/g, " ").trim();
+    const id = /abs\/([^v\s<]+)/.exec(/<id>([\s\S]*?)<\/id>/.exec(m[1])?.[1] ?? "")?.[1];
+    if (t && id && sameTitle(t, title))
+      return { ...EMPTY, found: true, title: t, url: `https://arxiv.org/abs/${id}`, pdfUrl: `https://arxiv.org/pdf/${id}`, arxivId: id, source: "arxiv" };
+  }
+  return null;
+}
+
+/**
+ * The best page to read a paper on: arXiv for arXiv papers, the DOI landing page, the link in the
+ * reference, or — for a bare title — an arXiv / Semantic Scholar match, falling back to Google Scholar.
+ */
+export async function resolvePaperUrl(q: { arxivId?: string; doi?: string; url?: string; title?: string }): Promise<string> {
+  if (q.arxivId) return `https://arxiv.org/abs/${q.arxivId}`;
+  if (q.doi) return `https://doi.org/${q.doi}`;
+  if (q.url && /^https?:\/\//i.test(q.url)) return q.url;
+  const title = (q.title ?? "").trim();
+  const scholar = `https://scholar.google.com/scholar?q=${encodeURIComponent(title)}`;
+  if (!title) return scholar;
+  const deadline = Date.now() + 7000;
+  const left = () => Math.max(0, deadline - Date.now());
+  const within = <T,>(p: Promise<T>, ms = left()) => Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
+  const good = (l: PaperLookup | null) => (l?.found && l.title && sameTitle(l.title, title) ? (l.url ?? l.pdfUrl) : null);
+  // Ask arXiv and Semantic Scholar at the same time; prefer arXiv (free full text) when it answers quickly.
+  const fromArxiv = arxiv({ title }, true)
+    .then(good)
+    .catch(() => null)
+    .then((u) => u ?? arxivByWords(title).then(good).catch(() => null));
+  const fromS2 = semanticScholar({ title }).then(good).catch(() => null);
+  const quick = await within(fromArxiv, Math.min(4000, left()));
+  if (quick) return quick;
+  const either = await within(
+    new Promise<string | null>((resolve) => {
+      let pending = 2;
+      const done = (u: string | null) => (u ? resolve(u) : --pending === 0 && resolve(null));
+      void fromArxiv.then(done);
+      void fromS2.then(done);
+    }),
+  );
+  if (either) return either;
+  return scholar;
 }

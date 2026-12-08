@@ -10,16 +10,39 @@ import { engineFor, useSettings } from "./settings";
 
 export const refKey = (r: Reference) => r.arxivId ?? r.doi ?? r.title ?? r.text.slice(0, 80);
 
+// Lookups go out two at a time: a popup with many citations shouldn't trip the services' rate limits.
 const lookupCache = new Map<string, Promise<PaperLookup>>();
+let active = 0;
+const waiting: (() => void)[] = [];
+async function limited<T>(fn: () => Promise<T>): Promise<T> {
+  if (active >= 2) await new Promise<void>((r) => waiting.push(r));
+  active++;
+  try {
+    return await fn();
+  } finally {
+    active--;
+    waiting.shift()?.();
+  }
+}
 function lookupRef(r: Reference): Promise<PaperLookup> {
   const key = refKey(r);
   let p = lookupCache.get(key);
   if (!p) {
-    p = api.lookup({ arxiv: r.arxivId, doi: r.doi, title: r.title ?? r.text.slice(0, 200) });
+    p = limited(() => api.lookup({ arxiv: r.arxivId, doi: r.doi, title: r.title ?? r.text.slice(0, 200) }));
     p.catch(() => lookupCache.delete(key));
     lookupCache.set(key, p);
   }
   return p;
+}
+
+/** Where to read the paper: a direct link when we know one, else Eclipse's resolver (opens at once, then jumps). */
+export function readUrl(r: Reference, info: PaperLookup | null): string {
+  if (info?.found && info.url) return info.url;
+  if (r.arxivId) return `https://arxiv.org/abs/${r.arxivId}`;
+  if (r.doi) return `https://doi.org/${r.doi}`;
+  if (r.url && /^https?:\/\//i.test(r.url)) return r.url;
+  const sp = new URLSearchParams({ title: (info?.title ?? r.title ?? r.text).slice(0, 300) });
+  return `/api/open?${sp}`;
 }
 
 interface Props {
@@ -45,6 +68,7 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
   const [ko, setKo] = useState(summary ?? "");
   const [koBusy, setKoBusy] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!open || info) return;
@@ -55,7 +79,13 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
     return () => {
       alive = false;
     };
-  }, [open, info, r]);
+  }, [open, info, r, attempt]);
+
+  const retry = () => {
+    lookupCache.delete(refKey(r));
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   const title = info?.found ? info.title : r.title;
   const scholar = `https://scholar.google.com/scholar?q=${encodeURIComponent(title ?? r.text.slice(0, 200))}`;
@@ -85,15 +115,16 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
     }
   };
 
-  const openPaper = async () => {
-    if (!info?.pdfUrl) {
-      window.open(info?.url ?? scholar, "_blank", "noopener");
-      return;
-    }
+  const read = readUrl(r, info);
+  const pdfUrl = info?.pdfUrl ?? (r.arxivId ? `https://arxiv.org/pdf/${r.arxivId}` : null);
+
+  /** Brings the PDF into the library and opens it in Eclipse. */
+  const importPaper = async () => {
+    if (!pdfUrl) return;
     setOpening(true);
     try {
-      const meta = await api.importUrl(info.pdfUrl);
-      if (info.title && meta.title !== info.title) await api.updatePaper(meta.id, { title: info.title }).catch(() => undefined);
+      const meta = await api.importUrl(pdfUrl);
+      if (info?.title && meta.title !== info.title) await api.updatePaper(meta.id, { title: info.title }).catch(() => undefined);
       window.open(`/paper/${meta.id}`, "_blank");
     } catch (e) {
       setError(`가져오지 못했어요: ${(e as Error).message}`);
@@ -109,7 +140,16 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
           {badge ?? (/^\d+$/.test(r.label) ? `[${r.label}]` : r.label || "ref")}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] leading-5 font-semibold text-gray-900">{title ?? r.text.slice(0, 140)}</span>
+          <a
+            href={read}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            title="원문 열기"
+            className="block text-[13px] leading-5 font-semibold text-gray-900 hover:text-violet-700 hover:underline"
+          >
+            {title ?? r.text.slice(0, 140)}
+          </a>
           {info?.found ? (
             <span className="mt-0.5 block text-xs text-gray-500">
               {[info.authors.slice(0, 3).join(", ") + (info.authors.length > 3 ? " 외" : ""), info.venue, info.year]
@@ -125,7 +165,14 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
 
       {open && (
         <div className="space-y-2.5 border-t border-gray-100 px-3 py-2.5">
-          {error && <p className="text-xs text-red-600">{error}</p>}
+          {error && (
+            <p className="flex items-center gap-2 text-xs text-gray-500">
+              논문 정보 서버가 지금 바빠서 요약 정보를 못 불러왔어요. 원문 보기는 그대로 돼요.
+              <button type="button" onClick={retry} className="shrink-0 font-medium text-violet-700 hover:underline">
+                다시 시도
+              </button>
+            </p>
+          )}
           {info && !info.found && <p className="text-xs text-gray-500">온라인에서 이 논문 정보를 찾지 못했어요. 참고문헌 원문을 보여드려요.</p>}
           {(!info?.found || !info.abstract) && info && <p className="text-xs leading-5 text-gray-600">{r.text}</p>}
 
@@ -157,15 +204,26 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
           )}
 
           <div className="flex flex-wrap gap-1.5 pt-0.5">
-            <button
-              type="button"
-              disabled={opening || (!info && !error)}
-              onClick={() => void openPaper()}
-              className="flex items-center gap-1 rounded-lg bg-[#1e1b4b] px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            <a
+              href={read}
+              target="_blank"
+              rel="noreferrer"
+              data-read-link
+              className="flex items-center gap-1 rounded-lg bg-[#1e1b4b] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-black"
             >
-              {opening ? <Loader2 className="size-3.5 animate-spin" /> : <BookOpenCheck className="size-3.5" />}
-              {info?.pdfUrl ? "이 논문 열기" : "원문 보기"}
-            </button>
+              <ExternalLink className="size-3.5" /> 원문 보기
+            </a>
+            {pdfUrl && (
+              <button
+                type="button"
+                disabled={opening}
+                onClick={() => void importPaper()}
+                title="PDF를 라이브러리로 가져와 Eclipse에서 열어요"
+                className="flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                {opening ? <Loader2 className="size-3.5 animate-spin" /> : <BookOpenCheck className="size-3.5" />} Eclipse에서 열기
+              </button>
+            )}
             <button
               type="button"
               disabled={koBusy || (!info && !error)}
@@ -175,16 +233,6 @@ export function CitationCard({ paperId, reference: r, context, summary, onSummar
               {koBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Languages className="size-3.5" />}
               {ko ? "다시 요약" : "한국어로 요약"}
             </button>
-            {info?.url && (
-              <a
-                href={info.url}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-gray-500 hover:bg-gray-50 hover:text-gray-800"
-              >
-                <ExternalLink className="size-3.5" /> 원문 페이지
-              </a>
-            )}
             <a
               href={scholar}
               target="_blank"
