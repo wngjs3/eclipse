@@ -7,6 +7,7 @@ import { api, streamAi } from "./client-api";
 import { parseAligned, type AlignedSeg } from "./alignment";
 import { InlineMarkdown, Markdown } from "./Markdown";
 import { translationEngineFor, type ReaderSettings } from "./settings";
+import { pageSentences, partsFor } from "@/lib/reader/sentences";
 
 export interface Batch {
   running: boolean;
@@ -42,6 +43,23 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
     return () => current.forEach((a) => a.abort());
   }, [paperId]);
 
+  // Each page is translated in up to 4 parts at once; "동시 번역" (Settings) caps how many AI calls
+  // run at the same time across all pages.
+  const texts = useRef<Promise<string[]> | null>(null);
+  const running = useRef(0);
+  const waiting = useRef<(() => void)[]>([]);
+  const slot = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    const limit = Math.max(1, Math.min(8, Math.round(settingsRef.current.translateConcurrency || 8)));
+    while (running.current >= limit) await new Promise<void>((r) => waiting.current.push(r));
+    running.current++;
+    try {
+      return await fn();
+    } finally {
+      running.current--;
+      waiting.current.shift()?.();
+    }
+  }, []);
+
   const translate = useCallback(
     async (page: number, force = false) => {
       // Already translating this page: keep that request (only an explicit retry restarts it).
@@ -54,12 +72,34 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
       setLive((l) => ({ ...l, [page]: "" }));
       const s = settingsRef.current;
       try {
-        const full = await streamAi(
-          { ...translationEngineFor(s), task: "translate-page", paperId, page, lang: s.lang },
-          (t) => setLive((l) => ({ ...l, [page]: t })),
-          ac.signal,
+        texts.current ??= api.getData.text(paperId).catch(() => {
+          texts.current = null;
+          return [] as string[];
+        });
+        const pageText = (await texts.current)[page - 1] ?? "";
+        const parts = partsFor(pageSentences(pageText).length);
+        const outputs: string[] = Array(parts).fill("");
+        const show = () => setLive((l) => ({ ...l, [page]: outputs.join("") }));
+        const results = await Promise.all(
+          Array.from({ length: parts }, (_, part) =>
+            slot(() => {
+              if (ac.signal.aborted) return Promise.resolve("");
+              return streamAi(
+                { ...translationEngineFor(s), task: "translate-page", paperId, page, part, parts, lang: s.lang },
+                (t) => {
+                  outputs[part] = t;
+                  show();
+                },
+                ac.signal,
+              );
+            }),
+          ),
         );
-        if (full.includes("[오류]")) throw new Error(full.replace(/[\s\S]*\[오류\]/, "").trim());
+        if (ac.signal.aborted) return false;
+        const failed = results.find((r) => r.includes("[오류]"));
+        if (failed) throw new Error(failed.replace(/[\s\S]*\[오류\]/, "").trim());
+        // A page with nothing to translate (a full-page figure) is stored as a blank line, so it isn't retried.
+        const full = results.map((r) => r.trim()).filter(Boolean).join("\n") || "\n";
         const next = { ...savedRef.current, [page]: full };
         savedRef.current = next;
         setSaved(next);
@@ -85,7 +125,7 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
         }
       }
     },
-    [paperId],
+    [paperId, slot],
   );
 
   /** Translates every page that has no translation yet, N at a time (Settings → 동시 번역), from `startAt` on. */

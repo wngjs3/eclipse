@@ -90,7 +90,8 @@ export function pageText(pdf: PDFDocumentProxy, n: number): Promise<PageText> {
   return p;
 }
 
-const column = (b: Item) => (b.x + b.w < 0.56 ? "L" : b.x > 0.44 ? "R" : "F");
+/** Column of a text item by where it starts (right-column text starts past the middle); full width if it crosses it. */
+const column = (b: Item) => (b.x >= 0.49 ? "R" : b.x + b.w <= 0.53 ? "L" : "F");
 
 /**
  * A sentence's lines in reading order; a loosely matched sentence can swallow text far away
@@ -123,8 +124,11 @@ export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
     // Only lines whose words belong to the sentence: a loose match can span text in between
     // (a footnote between two columns of the same sentence).
     const words = new Set(seg.s.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []);
-    const ids = [...set].filter((i) => {
+    const all = [...set];
+    const ids = all.filter((i, n) => {
       if (!text.items[i] || text.items[i].h >= 0.06) return false;
+      // The first and last lines may be shared with the neighbouring sentences — always keep them.
+      if (n === 0 || n === all.length - 1) return true;
       const w = text.strs[i].toLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
       return (
         w.length === 0 || w.filter((x) => words.has(x)).length / w.length >= 0.5
@@ -149,7 +153,9 @@ export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
   const paraCols = new Map<number, { L: number; R: number; F: number }>();
   segs.forEach((seg, i) => {
     const c = paraCols.get(seg.p) ?? { L: 0, R: 0, F: 0 };
-    located[i].forEach((k) => c[column(text.items[k])]++);
+    located[i].forEach(
+      (k) => (c[column(text.items[k])] += Math.max(text.items[k].w, 0.01)),
+    );
     paraCols.set(seg.p, c);
   });
   const fullWidth = (p: number) => {
@@ -162,7 +168,8 @@ export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
     const boxes = ids.map((k) => text.items[k]);
     // Majority column of the sentence; full-width lines (title, captions, abstract) stay "F".
     const counts = { L: 0, R: 0, F: 0 };
-    boxes.forEach((b) => counts[column(b)]++);
+    // Weighted by width, so a short label ("3.1") doesn't outvote the heading text next to it.
+    boxes.forEach((b) => (counts[column(b)] += Math.max(b.w, 0.01)));
     const col =
       !twoCol || fullWidth(seg.p)
         ? "F"
@@ -181,6 +188,19 @@ export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
     ids.forEach((k) => {
       const c = column(text.items[k]);
       if (col === "F" || c === col || c === "F") g.items.add(k);
+      else {
+        // The few words of a sentence that ran on into the other column: its translation is in
+        // this block, so those words are only erased (an empty block over them).
+        const restKey = `${seg.p}-rest-${c}`;
+        const rest = groups.get(restKey) ?? {
+          items: new Set<number>(),
+          parts: [],
+          heading: false,
+          order: i + 0.5,
+        };
+        rest.items.add(k);
+        groups.set(restKey, rest);
+      }
     });
     g.parts.push({ i, t: seg.t });
     groups.set(key, g);
@@ -239,9 +259,20 @@ export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
 }
 
 /** Paints over the source text of translated blocks with the paper colour around each block. */
-export function eraseSource(ctx: CanvasRenderingContext2D, blocks: Block[], text: PageText, W: number, H: number) {
+export function eraseSource(
+  ctx: CanvasRenderingContext2D,
+  blocks: Block[],
+  text: PageText,
+  W: number,
+  H: number,
+) {
   const sample = (x: number, y: number) => {
-    const d = ctx.getImageData(Math.max(0, Math.min(W - 1, Math.round(x))), Math.max(0, Math.min(H - 1, Math.round(y))), 1, 1).data;
+    const d = ctx.getImageData(
+      Math.max(0, Math.min(W - 1, Math.round(x))),
+      Math.max(0, Math.min(H - 1, Math.round(y))),
+      1,
+      1,
+    ).data;
     return `rgb(${d[0]},${d[1]},${d[2]})`;
   };
   for (const b of blocks) {
@@ -249,7 +280,12 @@ export function eraseSource(ctx: CanvasRenderingContext2D, blocks: Block[], text
     for (const k of b.items) {
       const it = text.items[k];
       const pad = it.h * H * 0.08;
-      ctx.fillRect(it.x * W - pad, it.y * H - pad, it.w * W + pad * 2, it.h * H + pad * 2);
+      ctx.fillRect(
+        it.x * W - pad,
+        it.y * H - pad,
+        it.w * W + pad * 2,
+        it.h * H + pad * 2,
+      );
     }
   }
 }

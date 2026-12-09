@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { runCli } from "@/lib/reader/cli";
 import { CLAUDE_MODELS, codexModels } from "@/lib/reader/connect";
 import { buildPrompt, paperContext } from "@/lib/reader/prompts";
+import { pageSentences } from "@/lib/reader/sentences";
 import { assertId, getPaper, readPageTexts } from "@/lib/reader/storage";
 import { EFFORTS, type AiRequest } from "@/lib/reader/types";
 import { assertLocal } from "@/lib/reader/local-only";
@@ -65,6 +66,32 @@ export async function POST(request: NextRequest) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      // translate-page: the model writes {"i","p","t"} by sentence number; send {"p","h","s","t"}
+      // lines with the original sentence filled in, as soon as each line is complete.
+      const sentences = body.task === "translate-page" ? pageSentences(pages[(body.page ?? 1) - 1] ?? "") : null;
+      let pending = "";
+      const convert = (text: string, flush = false) => {
+        if (!sentences) return text;
+        pending += text;
+        const lines = pending.split("\n");
+        pending = flush ? "" : (lines.pop() ?? "");
+        let out = "";
+        for (const line of lines) {
+          const l = line.trim();
+          if (!l.startsWith("{")) continue;
+          try {
+            const o = JSON.parse(l) as { i?: number; p?: number; h?: boolean; t?: string };
+            const s = sentences[(o.i ?? 0) - 1];
+            if (!s || typeof o.t !== "string") continue;
+            // Parts are translated separately, so their paragraph numbers are made distinct.
+            const p = (Number(o.p) || 0) + (body.part ?? 0) * 1000;
+            out += JSON.stringify({ p, ...(o.h ? { h: true } : {}), s, t: o.t }) + "\n";
+          } catch {
+            /* not a complete JSON line */
+          }
+        }
+        return out;
+      };
       try {
         for await (const chunk of runCli({
           provider: body.provider,
@@ -75,8 +102,11 @@ export async function POST(request: NextRequest) {
           imagePng,
           signal: request.signal,
         })) {
-          controller.enqueue(encoder.encode(chunk));
+          const out = convert(chunk);
+          if (out) controller.enqueue(encoder.encode(out));
         }
+        const rest = convert("\n", true);
+        if (rest) controller.enqueue(encoder.encode(rest));
       } catch (e) {
         if (!request.signal.aborted) controller.enqueue(encoder.encode(`\n\n[오류] ${(e as Error).message}`));
       } finally {

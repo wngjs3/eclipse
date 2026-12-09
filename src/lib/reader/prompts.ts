@@ -1,4 +1,5 @@
 import "server-only";
+import { pageSentences, partRange } from "./sentences";
 import type { AiRequest } from "./types";
 
 const MAX_PAPER_CHARS = 400_000; // Larger papers are cut at a page boundary and the cut is stated.
@@ -85,20 +86,27 @@ function buildBasePrompt(req: AiRequest, pages: string[]): { system: string; pro
         system: `${system}\nFor translation tasks, output only the translation, without commentary.`,
         prompt: `Translate the selected passage into ${lang}. Keep math, citations like [12], and symbols unchanged.\n\n<selection>\n${sel}\n</selection>`,
       };
-    case "translate-page":
+    case "translate-page": {
+      // The page is numbered sentence by sentence; the model writes only the translations by number,
+      // and the server puts the original sentences back in (half the output, so about twice as fast).
+      const sentences = pageSentences(pages[(req.page ?? 1) - 1] ?? "");
+      const parts = Math.max(1, Math.min(8, req.parts ?? 1));
+      const [from, to] = partRange(sentences.length, parts, Math.max(0, Math.min(parts - 1, req.part ?? 0)));
       return {
         system: `${system}\nFor this task, output only JSON Lines (one JSON object per line), no code fences, no commentary.`,
         prompt: [
-          `Translate page ${req.page} of the paper into ${lang}, sentence by sentence, so each translated sentence can be linked to its original.`,
-          'Output one line per source sentence: {"p": <paragraph number from 1>, "s": "<the source sentence copied exactly from the page text>", "t": "<its translation>"}',
-          'For section headings use {"p": <n>, "h": true, "s": "<heading as on the page>", "t": "<translated heading>"} on its own paragraph number.',
-          "Rules: keep reading order; cover all body text, captions and footnotes; skip running headers, footers and page numbers.",
-          "In \"s\", copy the words exactly as they appear in the page text (you may join a line-broken word and collapse whitespace). Do not paraphrase \"s\".",
+          `Below is page ${req.page} of the paper, split into numbered sentences. Translate sentences ${from + 1} to ${to} into ${lang}.`,
+          'Output one line per sentence in that range, in order: {"i": <sentence number>, "p": <paragraph number on this page, counting from 1>, "t": "<translation>"}',
+          'Add "h": true for section headings (each heading is its own paragraph). Omit running headers, footers and page numbers entirely.',
+          "Paragraph numbers count over the whole page, so use the sentences outside your range as context only.",
           "In \"t\", keep math as LaTeX ($...$), citation markers like [12], and symbols unchanged. Escape quotes properly so every line is valid JSON.",
           "Write \"t\" as natural, concise prose (the translation is also typeset in place of the original, so keep it about as long as the source). Add the original English term in parentheses only the first time a key technical term appears on the page; keep names, model names, datasets and acronyms as they are.",
-          `\n<page number="${req.page}">\n${pages[(req.page ?? 1) - 1] ?? ""}\n</page>`,
+          `\n<page number="${req.page}">`,
+          ...sentences.map((t, i) => `[${i + 1}] ${t}`),
+          "</page>",
         ].join("\n"),
       };
+    }
     case "summary":
       return {
         system,

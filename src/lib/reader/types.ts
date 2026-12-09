@@ -62,6 +62,9 @@ export interface AiRequest {
   task: AiTask;
   paperId: string;
   page?: number; // 1-based
+  /** translate-page: this request translates part `part` (0-based) of `parts` of the page. */
+  part?: number;
+  parts?: number;
   text?: string; // selection
   question?: string; // chat
   history?: { role: "user" | "assistant"; content: string }[];
