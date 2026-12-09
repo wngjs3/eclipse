@@ -17,6 +17,10 @@ export function isPlaceholderTitle(title: string, fileName: string): boolean {
   const base = fileName.replace(/\.pdf$/i, "").trim();
   if (!t || t === base || t.length < 4) return true;
   if (/^(arxiv[:_ ]?)?\d{4}\.\d{4,5}(v\d+)?$/i.test(t)) return true;
+  // Publisher ids in PDF metadata: "PII: 0004-3702(94)00017-U", "doi:10.1016/…", "S0004370294000170".
+  if (/^(pii|doi|issn|isbn)\s*[:.]/i.test(t) || /^10\.\d{4,}\//.test(t) || /^s?\d{4}-?\d{3,}/i.test(t)) return true;
+  // Mostly digits and punctuation, not words.
+  if ((t.match(/\p{L}/gu) ?? []).length < t.length * 0.5) return true;
   if (/^(download|document|paper|untitled|file|fulltext|main|manuscript)(\s*\(\d+\))?$/i.test(t)) return true;
   // No spaces but digits/underscores: a generated file name, not a title.
   return !/\s/.test(t) && /[\d_]/.test(t);

@@ -77,7 +77,11 @@ import { AutoHighlightMenu } from "./AutoHighlightMenu";
 import { ShareMenu } from "./ShareMenu";
 import { segMarks } from "./segMarks";
 import { titleFromFirstPage } from "./titleFromPage";
-import { arxivIdOf, isPlaceholderTitle, sameTitle } from "@/lib/reader/paperTitle";
+import {
+  arxivIdOf,
+  isPlaceholderTitle,
+  sameTitle,
+} from "@/lib/reader/paperTitle";
 import type { TranslateLayout } from "./settings";
 import {
   DrawingLayer,
@@ -164,7 +168,9 @@ function Reader({ id }: { id: string }) {
   const [translateMode, setTranslateMode] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   // Open by default on wide screens; the reader's choice is remembered.
-  const [narrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 1100);
+  const [narrow] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 1100,
+  );
   const [leftNarrow, setLeftNarrow] = useState(false); // small screens: closed unless opened now
   const leftOpen = narrow ? leftNarrow : settings.leftPanel;
   const setLeftOpen = (v: boolean | ((cur: boolean) => boolean)) => {
@@ -266,7 +272,16 @@ function Reader({ id }: { id: string }) {
 
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
-        const loading = pdfjs.getDocument({ url: api.pdfUrl(id) });
+        const loading = pdfjs.getDocument({
+          url: api.pdfUrl(id),
+          // Decoders and data pdf.js loads on demand (scanned/JBIG2 images, fonts the PDF doesn't
+          // embed, CJK character maps, colour profiles); copied to public/pdfjs/ on install.
+          wasmUrl: "/pdfjs/wasm/",
+          standardFontDataUrl: "/pdfjs/standard_fonts/",
+          cMapUrl: "/pdfjs/cmaps/",
+          cMapPacked: true,
+          iccUrl: "/pdfjs/iccs/",
+        });
         task = loading;
         doc = await loading.promise;
         if (cancelled) return;
@@ -301,10 +316,12 @@ function Reader({ id }: { id: string }) {
           if (
             pdfTitle &&
             pdfTitle.length > 5 &&
-            !/^(untitled|microsoft word|\(?anonymous\)?$)/i.test(pdfTitle)
-          )
+            !/^(untitled|microsoft word|\(?anonymous\)?$)/i.test(pdfTitle) &&
+            !isPlaceholderTitle(pdfTitle, "")
+          ) {
             patch.title = pdfTitle;
             patch.titleSource = "pdf";
+          }
           const pdfAuthor = info?.Author?.trim();
           if (
             pdfAuthor &&
@@ -767,37 +784,61 @@ function Reader({ id }: { id: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- redraw on search/scale changes, not on every scroll
   }, [search.open, search.query, search.cur, search.counts, scale]);
 
-  // Fill in authors / year once (PDF metadata is often empty, so ask the scholar lookup).
-  // Title, authors and year: arXiv / Semantic Scholar first, else the biggest text on page 1.
-  // Runs once per open when they are missing or the title is just the file name.
+  // Title, authors and year, once per open, when the title is just a file name / publisher id, was
+  // guessed from page 1, or authors are missing: arXiv id → lookup; else the title line on page 1,
+  // confirmed by a lookup when one matches. A title the reader typed is never replaced.
   const lookedUp = useRef(false);
   useEffect(() => {
-    if (!paper || !textReady || lookedUp.current) return;
+    if (
+      !paper ||
+      !textReady ||
+      lookedUp.current ||
+      paper.titleSource === "user"
+    )
+      return;
     const placeholder = isPlaceholderTitle(paper.title, paper.fileName);
-    const auto = paper.titleSource === undefined || paper.titleSource === "file" || paper.titleSource === "page";
-    if (paper.authors !== undefined && !(placeholder || (auto && paper.titleSource === "page"))) return;
+    const guessed = paper.titleSource === "page";
+    if (paper.authors !== undefined && !placeholder && !guessed) return;
     lookedUp.current = true;
     void (async () => {
-      const pageTitle = placeholder && pdf ? await titleFromFirstPage(pdf).catch(() => null) : null;
       const arxiv = arxivIdOf(paper.source, paper.fileName, paper.title);
+      const pageTitle =
+        (placeholder || guessed) && pdf
+          ? await titleFromFirstPage(pdf).catch(() => null)
+          : null;
       const query = pageTitle ?? (placeholder ? null : paper.title);
-      const l = arxiv || query ? await api.lookup({ arxiv, title: arxiv ? null : query }).catch(() => null) : null;
+      const l =
+        arxiv || query
+          ? await api
+              .lookup({ arxiv, title: arxiv ? null : query })
+              .catch(() => null)
+          : null;
+      // Only trust a lookup about this paper: found by its arXiv id, or by a matching title.
+      const trusted = !!(
+        l?.found &&
+        l.title &&
+        (arxiv || (query && sameTitle(l.title, query)))
+      );
       const patch: Partial<PaperMeta> = {};
-      if (l?.found && (paper.authors === undefined || placeholder || !paper.authors)) {
-        const names = l.authors;
-        patch.authors = names.length > 3 ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명` : names.join(", ");
-        patch.year = l.year;
-      } else if (paper.authors === undefined) {
-        patch.authors = "";
-        patch.year = null;
-      }
-      const trusted = l?.found && l.title && (arxiv || (query && sameTitle(l.title, query)));
-      if (auto && trusted && l?.title) {
+      if (trusted && l?.title) {
         patch.title = l.title;
         patch.titleSource = "lookup";
-      } else if (placeholder && pageTitle) {
-        patch.title = pageTitle;
-        patch.titleSource = "page";
+        const names = l.authors;
+        patch.authors =
+          names.length > 3
+            ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명`
+            : names.join(", ");
+        patch.year = l.year;
+      } else {
+        if (pageTitle && pageTitle !== paper.title) {
+          patch.title = pageTitle;
+          patch.titleSource = "page";
+        }
+        // Authors from an earlier, unverified guess are dropped rather than shown wrong.
+        if (paper.authors === undefined || patch.title) {
+          patch.authors = "";
+          patch.year = null;
+        }
       }
       if (Object.keys(patch).length) setPaper(await api.updatePaper(id, patch));
     })().catch(() => undefined);
@@ -1262,7 +1303,9 @@ function Reader({ id }: { id: string }) {
         </Link>
         <div className="h-5 w-px bg-gray-200" />
         <EditableTitle paper={paper} onSaved={setPaper} />
-        {paper && <PaperOrganize paper={paper} onOpen={() => setSaveOpen(true)} />}
+        {paper && (
+          <PaperOrganize paper={paper} onOpen={() => setSaveOpen(true)} />
+        )}
 
         <div className="flex items-center gap-1 rounded-lg border border-gray-200 px-1 text-xs">
           <button
@@ -1425,7 +1468,12 @@ function Reader({ id }: { id: string }) {
         <div className="h-5 w-px bg-gray-200" />
         <ProviderControls />
         {paper && (
-          <ShareMenu paper={paper} pdf={pdf} translations={tr.saved} numPages={sizes.length} />
+          <ShareMenu
+            paper={paper}
+            pdf={pdf}
+            translations={tr.saved}
+            numPages={sizes.length}
+          />
         )}
         <button
           type="button"

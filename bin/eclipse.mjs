@@ -77,11 +77,13 @@ function installIfNeeded() {
   const lock = path.join(ROOT, "package-lock.json");
   const stamp = path.join(ROOT, "node_modules", ".eclipse-lock");
   const want = existsSync(lock) ? readFileSync(lock, "utf8").length + ":" + git(["log", "-1", "--format=%H", "--", "package-lock.json"]) : "";
-  const worker = path.join(ROOT, "public", "pdfjs", "pdf.worker.min.mjs");
-  if (existsSync(path.join(ROOT, "node_modules", "next")) && existsSync(stamp) && readFileSync(stamp, "utf8") === want && existsSync(worker)) return;
-  say("필요한 파일을 설치하는 중이에요 (처음 한 번, 1~2분)…");
-  run(npm, ["install", "--no-audit", "--no-fund"]);
-  writeFileSync(stamp, want);
+  if (!(existsSync(path.join(ROOT, "node_modules", "next")) && existsSync(stamp) && readFileSync(stamp, "utf8") === want)) {
+    say("필요한 파일을 설치하는 중이에요 (처음 한 번, 1~2분)…");
+    run(npm, ["install", "--no-audit", "--no-fund"]);
+    writeFileSync(stamp, want);
+  }
+  // pdf.js worker, decoders (scanned PDFs), fonts and character maps → public/pdfjs/
+  run(process.execPath, [path.join(ROOT, "scripts", "copy-pdf-worker.mjs")]);
 }
 
 /** Production build, redone only when the code changed since the last build. */
