@@ -5,13 +5,32 @@
   window.__eclipseButton = true;
 
   const DEFAULTS = { showButton: true, hiddenSites: [], autoOpen: false, server: "http://127.0.0.1:3000" };
+
+  // After the extension is reloaded or updated, scripts already running in open tabs lose their
+  // connection to it (chrome.runtime disappears). Detect that instead of throwing.
+  const connected = () => {
+    try {
+      return !!globalThis.chrome?.runtime?.id;
+    } catch {
+      return false;
+    }
+  };
+  const send = async (message) => {
+    if (!connected()) return { ok: false, stale: true };
+    try {
+      return await chrome.runtime.sendMessage(message);
+    } catch (e) {
+      const text = String(e?.message ?? e);
+      return /context invalidated|receiving end does not exist/i.test(text) ? { ok: false, stale: true } : { ok: false, error: text };
+    }
+  };
   const site = location.protocol === "file:" ? "file" : location.hostname;
 
   chrome.storage.local.get(DEFAULTS, async (s) => {
     const sess = await chrome.storage.session?.get({ autoOpenSession: false }).catch(() => ({})) ?? {};
     if (s.autoOpen || sess.autoOpenSession) {
       // Covers PDFs whose URL doesn't end in .pdf (e.g. arxiv.org/pdf/2510.14513v3).
-      chrome.runtime.sendMessage({ type: "import", url: location.href, replaceTab: true, auto: true });
+      void send({ type: "import", url: location.href, replaceTab: true, auto: true });
       return;
     }
     if (!s.showButton || s.hiddenSites.includes(site)) return;
@@ -46,6 +65,7 @@
         .msg { position: absolute; bottom: 56px; left: 0; width: 320px; background: #fff1f2; color: #9f1239; font-size: 12px;
           line-height: 1.5; padding: 10px 12px; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.2); display: none; }
         .msg.on { display: block; }
+        .msg .reload { margin-left: 4px; padding: 2px 8px; border: 0; border-radius: 6px; background: #9f1239; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
       </style>
       <div class="pill" role="group" aria-label="Eclipse">
         <button class="open" title="이 PDF를 Eclipse 리더로 열기">
@@ -80,9 +100,18 @@
       label.textContent = "가져오는 중…";
       msg.classList.remove("on");
       menu.classList.remove("on");
-      const r = await chrome.runtime.sendMessage({ type: "import", url: location.href }).catch((e) => ({ ok: false, error: String(e) }));
+      const r = await send({ type: "import", url: location.href });
       open.removeAttribute("disabled");
-      if (r?.ok) {
+      if (r?.stale) {
+        label.textContent = "Eclipse로 열기";
+        msg.textContent = "Eclipse 확장이 새 버전으로 바뀌었어요. 이 탭을 새로고침하면 다시 쓸 수 있어요. ";
+        const reload = document.createElement("button");
+        reload.textContent = "새로고침";
+        reload.className = "reload";
+        reload.addEventListener("click", () => location.reload());
+        msg.append(reload);
+        msg.classList.add("on");
+      } else if (r?.ok) {
         label.textContent = "Eclipse에서 열었어요";
         setTimeout(() => (label.textContent = "Eclipse로 열기"), 2500);
       } else {
@@ -99,6 +128,10 @@
     menu.addEventListener("click", (e) => {
       const act = e.target.closest("[data-act]")?.dataset.act;
       if (!act) return;
+      if (!connected()) {
+        location.reload();
+        return;
+      }
       chrome.storage.local.get(DEFAULTS, (s) => {
         if (act === "auto") chrome.storage.local.set({ autoOpen: true }, () => open.click());
         if (act === "hide-site") chrome.storage.local.set({ hiddenSites: [...new Set([...s.hiddenSites, site])] });
