@@ -57,7 +57,9 @@ function splitAuthorYear(body: string): Reference[] {
   const lines = body.split("\n");
   const entries: string[] = [];
   let cur = "";
-  const startRe = /^[A-ZÀ-ɏ][\p{L}'\-]+,?\s+(?:[A-Z]\.|[A-Z][\p{L}'\-]+,)/u;
+  // "Smith, J." / "Smith J," / Springer's "Smith JA, Lee K (2019)" / "Scharoun Benson SM (2022)" (initials without periods).
+  const startRe =
+    /^[A-ZÀ-ɏ][\p{L}'\-]+(?:\s+[A-ZÀ-ɏ][\p{L}'\-]+)?,?\s+(?:[A-Z]\.|[A-Z][\p{L}'\-]+,|[A-Z]{1,3}(?=,\s*[A-ZÀ-ɏ]|\s+\((?:19|20)\d{2}|\s+(?:and|&)\s|,?\s+et\s+al))/u;
   for (const line of lines) {
     if (startRe.test(line.trim()) && /\b(19|20)\d{2}\b/.test(cur)) {
       entries.push(cur);
@@ -123,7 +125,7 @@ export function citationsIn(snippet: string): { numbers: string[]; authorYear: {
     }
   }
   const authorYear: { author: string; year: string }[] = [];
-  for (const m of snippet.matchAll(/([A-ZÀ-ɏ][\p{L}'\-]+)(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][\p{L}'\-]+)?,?\s+\(?((?:19|20)\d{2})[a-z]?\)?/gu)) {
+  for (const m of snippet.matchAll(/([A-ZÀ-ɏ][\p{L}'\-]+)(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][\p{L}'\-]+(?:\s+[A-Z][\p{L}'\-]+)?)?,?\s+\(?((?:19|20)\d{2})[a-z]?\)?/gu)) {
     authorYear.push({ author: m[1], year: m[2] });
   }
   return { numbers: [...numbers], authorYear };

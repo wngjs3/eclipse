@@ -2227,20 +2227,25 @@ function citationAt(
   if (!span) return null;
   const sibs = Array.from(span.parentElement!.children) as HTMLElement[];
   const i = sibs.indexOf(span);
+  // Line breaks are <br>s in the text layer; author–year groups often start a line or two earlier.
+  const textOf = (s: HTMLElement) =>
+    s.tagName === "BR" ? " " : (s.textContent ?? "");
   const before = sibs
-    .slice(Math.max(0, i - 2), i)
-    .map((s) => s.textContent ?? "")
+    .slice(Math.max(0, i - 8), i)
+    .map(textOf)
     .join("");
   const cur = span.textContent ?? "";
   const after = sibs
-    .slice(i + 1, i + 3)
-    .map((s) => s.textContent ?? "")
+    .slice(i + 1, i + 9)
+    .map(textOf)
     .join("");
   const text = before + cur + after;
   const from = before.length;
   const to = from + cur.length;
   const groups = [
-    ...text.matchAll(/\[[\d,\s–\-]+\]|\([^()]*\b(?:19|20)\d{2}[a-z]?[^()]*\)/g),
+    ...text.matchAll(
+      /\[[\d,\s–\-]+\]|\([^()]{0,300}?\b(?:19|20)\d{2}[a-z]?[^()]{0,300}?\)/g,
+    ),
   ];
   // Character under the pointer, so only a click on the marker itself counts (pdf.js puts a whole line in one span).
   const offset = caretOffset(x, y, span);
@@ -2254,7 +2259,7 @@ function citationAt(
     return null;
   const ctx = sibs
     .slice(Math.max(0, i - 8), i + 8)
-    .map((s) => s.textContent ?? "")
+    .map(textOf)
     .join("")
     .replace(/\s+/g, " ")
     .trim();

@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /** Bump when parseReferences changes so cached lists are re-parsed. */
-const PARSER_VERSION = 2;
+const PARSER_VERSION = 3;
 
 /** The paper's reference list, parsed from its text once and then cached (`?refresh=1` re-parses). */
 export async function GET(request: NextRequest, ctx: RouteContext<"/api/papers/[id]/references">) {

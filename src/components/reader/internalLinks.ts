@@ -57,7 +57,8 @@ export function loadLinks(pdf: PDFDocumentProxy, pageNumber: number): Promise<Li
         h: Math.abs(y2 - y1) / vp.height,
         dest: a.dest ?? undefined,
         url,
-        cite: /^cite\.|^bib|^CITE|^b\d|^ref-/i.test(name),
+        // LaTeX cite.*, Elsevier bib*, Springer CR12, T&F CIT0012, others ref-*/R12
+        cite: /^cite|^bib|^b\d|^CR\d|^ref[-_]?\d*|^R\d+$/i.test(name),
       });
     }
     return out;
