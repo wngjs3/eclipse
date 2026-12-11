@@ -114,6 +114,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
   }, []);
+  // On <body> too, so dialogs and notices rendered outside the app root (portals) follow the theme.
+  useEffect(() => {
+    document.body.dataset.theme = settings.theme;
+  }, [settings.theme]);
   return <Ctx.Provider value={{ settings, update }}>{children}</Ctx.Provider>;
 }
 
