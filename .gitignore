@@ -52,3 +52,6 @@ temp/
 /.eclipse/
 # Generated from pdfjs-dist on install
 /public/pdfjs/
+
+# Eclipse in-app update status
+.eclipse-update.json

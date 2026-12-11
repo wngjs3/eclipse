@@ -96,6 +96,25 @@ function buildIfNeeded() {
   writeFileSync(stamp, version);
 }
 
+/** Pull the latest version from GitHub and rebuild. Throws when a step fails. */
+function update() {
+  if (!existsSync(path.join(ROOT, ".git"))) throw new Error("git으로 받은 폴더가 아니에요. https://github.com/wngjs3/eclipse 에서 새로 받아 주세요.");
+  run("git", ["pull", "--ff-only"]);
+  installIfNeeded();
+  buildIfNeeded();
+}
+
+const UPDATE_EXIT = 75; // the app asks for "update and restart" by exiting with this code
+
+function launch(dev) {
+  return spawn(process.execPath, [nextBin, dev ? "dev" : "start", "-H", "127.0.0.1", "-p", String(PORT)], {
+    cwd: ROOT,
+    stdio: ["ignore", dev ? "inherit" : "ignore", "inherit"],
+    // Lets the app offer a one-click update (it exits with UPDATE_EXIT and this process does the rest).
+    env: dev ? process.env : { ...process.env, ECLIPSE_SUPERVISED: "1" },
+  });
+}
+
 async function start(dev) {
   if (await running()) {
     say(`이미 실행 중이에요 → ${URL_}`);
@@ -105,11 +124,12 @@ async function start(dev) {
   installIfNeeded();
   if (!dev) buildIfNeeded();
   say(dev ? "개발 모드로 시작해요…" : "시작하는 중…");
-  const child = spawn(process.execPath, [nextBin, dev ? "dev" : "start", "-H", "127.0.0.1", "-p", String(PORT)], {
-    cwd: ROOT,
-    stdio: ["ignore", dev ? "inherit" : "ignore", "inherit"],
-  });
-  const stop = () => child.kill("SIGTERM");
+  let child = launch(dev);
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+    child.kill("SIGTERM");
+  };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   if (await waitUntilUp(child)) {
@@ -120,19 +140,36 @@ async function start(dev) {
     console.error("✖ 서버가 시작되지 않았어요. 위 오류 메시지를 확인해 주세요.");
     process.exit(1);
   }
-  child.on("exit", (code) => process.exit(code ?? 0));
+  const onExit = async (code) => {
+    if (code !== UPDATE_EXIT || stopping) return process.exit(code ?? 0);
+    // "Update now" from the app: update, then start the new version (or the old one again if it failed).
+    const from = git(["rev-parse", "HEAD"]);
+    const status = path.join(ROOT, ".eclipse-update.json");
+    say("업데이트하는 중이에요 (1~2분)…");
+    try {
+      update();
+      writeFileSync(status, JSON.stringify({ ok: true, at: new Date().toISOString(), from, to: git(["rev-parse", "HEAD"]) }));
+      say("업데이트 완료! 새 버전으로 다시 시작해요…");
+    } catch (e) {
+      writeFileSync(status, JSON.stringify({ ok: false, error: String(e?.message ?? e).slice(0, 500), at: new Date().toISOString(), from }));
+      console.error("✖ 업데이트하지 못했어요. 이전 버전으로 다시 시작해요.");
+    }
+    child = launch(dev);
+    child.on("exit", onExit);
+    if (await waitUntilUp(child)) say(`준비됐어요 → \x1b[1m${URL_}\x1b[0m`);
+  };
+  child.on("exit", onExit);
 }
 
 if (cmd === "update") {
   say("최신 버전을 받는 중…");
-  if (!existsSync(path.join(ROOT, ".git"))) {
-    console.error("✖ git으로 받은 폴더가 아니에요. https://github.com/wngjs3/eclipse 에서 새로 받아 주세요.");
+  try {
+    update();
+  } catch (e) {
+    console.error(`✖ ${e.message}`);
     process.exit(1);
   }
-  run("git", ["pull", "--ff-only"]);
-  installIfNeeded();
-  buildIfNeeded();
-  say("업데이트 완료! `eclipse` 로 실행하세요.");
+  say("업데이트 완료! `eclipse` 로 실행하세요. (이미 켜져 있었다면 Ctrl+C로 끄고 다시 실행)");
 } else if (cmd === "start" || cmd === "dev") {
   await start(cmd === "dev");
 } else {
