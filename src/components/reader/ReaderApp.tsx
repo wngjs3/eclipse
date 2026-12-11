@@ -829,6 +829,7 @@ function Reader({ id }: { id: string }) {
             ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명`
             : names.join(", ");
         patch.year = l.year;
+        if (l.citationCount != null) patch.citations = l.citationCount;
       } else {
         if (pageTitle && pageTitle !== paper.title) {
           patch.title = pageTitle;

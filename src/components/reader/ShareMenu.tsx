@@ -63,6 +63,7 @@ export function ShareMenu({
   const [size, setSize] = useState<number | null>(null);
   const [citeBusy, setCiteBusy] = useState<"bibtex" | "apa" | null>(null);
   const [lookup, setLookup] = useState<PaperLookup | null>(null);
+  const [bibNote, setBibNote] = useState<string | null>(null);
   const [work, setWork] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -99,6 +100,22 @@ export function ShareMenu({
 
   const citation = async (kind: "bibtex" | "apa") => {
     setCiteBusy(kind);
+    if (kind === "bibtex") {
+      // The publisher's own entry via the DOI (or arXiv's), exactly as reference managers import it.
+      const r = await api.bibtex(paper.id).catch(() => null);
+      if (r?.bibtex) {
+        setCiteBusy(null);
+        setBibNote(
+          r.source === "doi"
+            ? `DOI ${r.doi} 기준 BibTeX를 복사했어요.`
+            : r.source === "arxiv"
+              ? "arXiv 공식 BibTeX를 복사했어요."
+              : "Semantic Scholar의 BibTeX를 복사했어요.",
+        );
+        return copy(kind, r.bibtex);
+      }
+      setBibNote("DOI를 찾지 못해 논문 정보로 BibTeX를 만들었어요. 라이브러리에 저장 → 문서 편집에서 DOI를 넣으면 정확해져요.");
+    }
     let l = lookup;
     if (!l) {
       // Full author list and venue from Semantic Scholar / arXiv; falls back to what the library knows.
@@ -175,6 +192,16 @@ export function ShareMenu({
                     <dd>{paper.year}</dd>
                   </>
                 )}
+                {paper.doi && (
+                  <>
+                    <dt className="text-gray-500">DOI</dt>
+                    <dd className="break-all">
+                      <a href={`https://doi.org/${paper.doi}`} target="_blank" rel="noreferrer" className="text-violet-700 hover:underline">
+                        {paper.doi}
+                      </a>
+                    </dd>
+                  </>
+                )}
                 <dt className="text-gray-500">파일</dt>
                 <dd className="break-all">{paper.fileName}</dd>
                 <dt className="text-gray-500">페이지</dt>
@@ -212,6 +239,7 @@ export function ShareMenu({
                 </button>
               ))}
             </div>
+            {bibNote && <p data-bib-note className="px-1 text-[11px] leading-4 text-gray-500">{bibNote}</p>}
           </div>
 
           <div className="mt-3 border-t border-gray-100 pt-3">

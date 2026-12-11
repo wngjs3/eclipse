@@ -37,6 +37,11 @@ export interface PaperMeta {
   titleSource?: "file" | "pdf" | "page" | "lookup" | "user";
   /** Short personal note: why this paper matters. */
   memo?: string;
+  /** Times cited (Semantic Scholar), refreshed weekly; null when the paper wasn't found. */
+  citations?: number | null;
+  citationsAt?: string;
+  /** The paper's own DOI (found in the PDF, its source link or Semantic Scholar, or typed in). */
+  doi?: string;
 }
 
 export interface ChatMessage {

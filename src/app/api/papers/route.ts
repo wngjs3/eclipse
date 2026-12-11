@@ -84,7 +84,8 @@ async function nameFromArxiv(meta: PaperMeta): Promise<PaperMeta> {
     if (!l.found || !l.title) return meta;
     const names = l.authors;
     const authors = names.length > 3 ? `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명` : names.join(", ");
-    return (await updatePaper(meta.id, { title: l.title, titleSource: "lookup", authors, year: l.year })) ?? meta;
+    const citations = l.citationCount != null ? { citations: l.citationCount, citationsAt: new Date().toISOString() } : {};
+    return (await updatePaper(meta.id, { title: l.title, titleSource: "lookup", authors, year: l.year, ...citations })) ?? meta;
   } catch {
     return meta; // offline: the reader fixes the title when the paper is opened
   }

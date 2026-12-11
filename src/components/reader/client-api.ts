@@ -23,6 +23,14 @@ async function json<T>(res: Response): Promise<T> {
 
 export const api = {
   listPapers: () => fetch("/api/papers", { cache: "no-store" }).then((r) => json<PaperMeta[]>(r)),
+  citations: () =>
+    fetch("/api/papers/citations", { cache: "no-store" }).then((r) =>
+      json<{ counts: Record<string, number | null>; remaining: number }>(r),
+    ),
+  bibtex: (id: string) =>
+    fetch(`/api/papers/${id}/bibtex`, { cache: "no-store" }).then((r) =>
+      json<{ bibtex: string | null; source?: "doi" | "arxiv" | "semanticscholar"; doi?: string | null }>(r),
+    ),
   getPaper: (id: string) => fetch(`/api/papers/${id}`, { cache: "no-store" }).then((r) => json<PaperMeta>(r)),
   uploadPaper: (file: File) => {
     const form = new FormData();

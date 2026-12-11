@@ -11,6 +11,7 @@ import {
   Link2,
   Loader2,
   MoreHorizontal,
+  Quote,
   Pencil,
   Search,
   Star,
@@ -40,7 +41,7 @@ type View =
   | { kind: "recent" }
   | { kind: "folder"; path: string }
   | { kind: "tag"; tag: string };
-type Sort = "recent" | "added" | "title" | "year";
+type Sort = "recent" | "added" | "title" | "year" | "cited";
 
 const inFolder = (f: string | null | undefined, root: string) =>
   !!f && (f === root || f.startsWith(`${root}/`));
@@ -81,6 +82,34 @@ function Library() {
       .catch(() => undefined);
   }, []);
   useEffect(refresh, [refresh]);
+
+  // Citation counts arrive a few papers at a time (the free Semantic Scholar API is rate-limited).
+  const hasPapers = (papers?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!hasPapers) return;
+    let stop = false;
+    (async () => {
+      let before = Infinity;
+      for (let round = 0; round < 40 && !stop; round++) {
+        const r = await api.citations().catch(() => null);
+        if (!r || stop) return;
+        setPapers((ps) =>
+          ps?.map((p) =>
+            p.id in r.counts && p.citations !== r.counts[p.id]
+              ? { ...p, citations: r.counts[p.id], citationsAt: p.citationsAt ?? new Date().toISOString() }
+              : p,
+          ) ?? ps,
+        );
+        if (r.remaining === 0) return;
+        // No progress means rate-limited: wait longer before asking again.
+        await new Promise((res) => setTimeout(res, r.remaining < before ? 1500 : 20000));
+        before = r.remaining;
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+  }, [hasPapers]);
 
   const currentFolder = view.kind === "folder" ? view.path : null;
 
@@ -188,6 +217,7 @@ function Library() {
       added: (a, b) => b.addedAt.localeCompare(a.addedAt),
       title: (a, b) => a.title.localeCompare(b.title),
       year: (a, b) => (b.year ?? 0) - (a.year ?? 0),
+      cited: (a, b) => (b.citations ?? -1) - (a.citations ?? -1),
     };
     list = [...list].sort(view.kind === "recent" ? by.recent : by[sort]);
     return list;
@@ -343,6 +373,7 @@ function Library() {
                   <option value="added">추가한 순</option>
                   <option value="title">제목 순</option>
                   <option value="year">출판 연도 순</option>
+                  <option value="cited">인용 많은 순</option>
                 </select>
               )}
               <div className="flex w-64 items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 max-sm:w-44">
@@ -751,6 +782,7 @@ function PaperCard({
 }) {
   const [editing, setEditing] = useState<"title" | "tags" | "memo" | null>(null);
   const [menu, setMenu] = useState(false);
+  const [bib, setBib] = useState<"busy" | "done" | "fail" | null>(null);
   const [title, setTitle] = useState(paper.title);
   const progress =
     paper.pages > 0 ? Math.round((paper.lastPage / paper.pages) * 100) : 0;
@@ -793,11 +825,21 @@ function PaperCard({
           </Link>
         )}
       </div>
-      {(paper.authors || paper.year) && (
-        <p className="mt-1.5 line-clamp-1 pl-8 text-xs text-gray-500">
-          {paper.authors}
-          {paper.authors && paper.year ? " · " : ""}
-          {paper.year}
+      {(paper.authors || paper.year || paper.citations != null) && (
+        <p className="mt-1.5 flex items-center gap-1.5 pl-8 text-xs text-gray-500">
+          <span className="line-clamp-1 min-w-0">
+            {paper.authors}
+            {paper.authors && paper.year ? " · " : ""}
+            {paper.year}
+          </span>
+          {paper.citations != null && (
+            <span
+              title="인용된 횟수 (Semantic Scholar 기준)"
+              className="ml-auto shrink-0 rounded-full bg-violet-50 px-1.5 py-px font-medium text-violet-700 tabular-nums"
+            >
+              인용 {paper.citations.toLocaleString("ko-KR")}
+            </span>
+          )}
         </p>
       )}
       {editing === "memo" ? (
@@ -972,6 +1014,25 @@ function PaperCard({
               }}
             >
               <StickyNote className="size-3.5" /> {paper.memo ? "메모 수정" : "메모 달기"}
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-gray-100"
+              onClick={() => {
+                setBib("busy");
+                void api
+                  .bibtex(paper.id)
+                  .then((r) => {
+                    if (!r.bibtex) throw new Error("none");
+                    return navigator.clipboard.writeText(r.bibtex);
+                  })
+                  .then(() => setBib("done"))
+                  .catch(() => setBib("fail"))
+                  .finally(() => setTimeout(() => setBib(null), 1800));
+              }}
+            >
+              <Quote className="size-3.5" />
+              {bib === "busy" ? "BibTeX 가져오는 중…" : bib === "done" ? "BibTeX 복사됨" : bib === "fail" ? "BibTeX를 못 찾았어요" : "BibTeX 복사"}
             </button>
             <label className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-gray-100">
               <FolderInput className="size-3.5 shrink-0" />

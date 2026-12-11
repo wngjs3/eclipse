@@ -69,8 +69,12 @@ export async function getJson<T>(url: string): Promise<T | null> {
   return (await res.json()) as T;
 }
 
-export async function semanticScholar(q: { arxivId?: string; doi?: string; title?: string }): Promise<PaperLookup | null> {
+export async function semanticScholar(q: { arxivId?: string; doi?: string; pmcid?: string; title?: string }): Promise<PaperLookup | null> {
   const base = "https://api.semanticscholar.org/graph/v1/paper";
+  if (q.pmcid) {
+    const p = await getJson<S2Paper>(`${base}/PMCID:${encodeURIComponent(q.pmcid.replace(/^PMC/i, ""))}?fields=${S2_FIELDS}`);
+    if (p) return fromS2(p);
+  }
   if (q.arxivId) {
     const p = await getJson<S2Paper>(`${base}/arXiv:${encodeURIComponent(q.arxivId)}?fields=${S2_FIELDS}`);
     if (p) return fromS2(p);
