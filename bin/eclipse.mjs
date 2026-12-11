@@ -4,20 +4,22 @@
 //   eclipse            start (installs/builds the first time, then opens the browser)
 //   eclipse update     get the latest version from GitHub (git pull) and rebuild
 //   eclipse dev        start in development mode (for editing the code)
+//   eclipse autostart on|off   run in the background from login (restarted if it stops)
 //   eclipse --port 3001   use another port
 //   eclipse --no-open     don't open the browser
 //
 // Install the command once, in the eclipse folder:  npm link
 
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
-const cmd = args.find((a) => !a.startsWith("-") && !/^\d+$/.test(a)) ?? "start";
+const words = args.filter((a, i) => !a.startsWith("-") && !/^\d+$/.test(a) && args[i - 1] !== "--port");
+const cmd = words[0] ?? "start";
 const portArg = args.indexOf("--port");
 const PORT = portArg >= 0 ? Number(args[portArg + 1]) : Number(process.env.PORT) || 3000;
 const OPEN = !args.includes("--no-open");
@@ -166,7 +168,122 @@ async function start(dev) {
   child.on("exit", onExit);
 }
 
-if (cmd === "update") {
+
+// ---------- background service (eclipse autostart on|off) ----------
+
+const LABEL = "com.eclipse.reader";
+const LIBRARY = process.env.ECLIPSE_LIBRARY_DIR ?? path.join(os.homedir(), "Eclipse");
+const LOG = path.join(LIBRARY, "eclipse.log");
+const quiet = (file, argv) => {
+  try {
+    execFileSync(file, argv, { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
+const xml = (v) => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function serviceFiles() {
+  const home = os.homedir();
+  if (process.platform === "darwin") return path.join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
+  if (process.platform === "win32")
+    return path.join(process.env.APPDATA ?? path.join(home, "AppData", "Roaming"), "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Eclipse.vbs");
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "systemd", "user", "eclipse.service");
+}
+
+async function autostart(mode) {
+  const file = serviceFiles();
+  // The service starts this script with the same Node, and the PATH of this terminal so it finds `claude` / `codex`.
+  const argv = [process.execPath, path.join(ROOT, "bin", "eclipse.mjs"), "--no-open", ...(PORT !== 3000 ? ["--port", String(PORT)] : [])];
+  const PATH = process.env.PATH ?? "";
+  const uid = process.getuid?.() ?? 0;
+
+  if (mode === "off") {
+    if (process.platform === "darwin") quiet("launchctl", ["bootout", `gui/${uid}/${LABEL}`]);
+    else if (process.platform === "linux") quiet("systemctl", ["--user", "disable", "--now", "eclipse.service"]);
+    if (existsSync(file)) unlinkSync(file);
+    say(process.platform === "win32" ? "자동 실행을 껐어요. 지금 켜져 있는 Eclipse는 다음에 컴퓨터를 끌 때까지 남아 있어요." : "자동 실행을 끄고 백그라운드 Eclipse를 멈췄어요.");
+    return;
+  }
+  if (mode !== "on") {
+    say(existsSync(file) ? `자동 실행이 켜져 있어요 (${file})` : "자동 실행이 꺼져 있어요. 켜려면: eclipse autostart on");
+    say((await running()) ? `지금 실행 중 → ${URL_}` : "지금은 실행 중이 아니에요.");
+    return;
+  }
+
+  // Prepare once here, so the first background start doesn't spend minutes installing and building.
+  installIfNeeded();
+  buildIfNeeded();
+  mkdirSync(LIBRARY, { recursive: true });
+  mkdirSync(path.dirname(file), { recursive: true });
+  if (process.platform === "darwin") {
+    writeFileSync(
+      file,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+${argv.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
+  </array>
+  <key>WorkingDirectory</key><string>${xml(ROOT)}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>${xml(PATH)}</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>${xml(LOG)}</string>
+  <key>StandardErrorPath</key><string>${xml(LOG)}</string>
+</dict>
+</plist>
+`,
+    );
+    quiet("launchctl", ["bootout", `gui/${uid}/${LABEL}`]);
+    if (!quiet("launchctl", ["bootstrap", `gui/${uid}`, file])) quiet("launchctl", ["load", "-w", file]);
+  } else if (process.platform === "win32") {
+    // Windows: a script in the Startup folder runs Eclipse hidden at sign-in.
+    const line = argv.map((a) => `""${a}""`).join(" ");
+    writeFileSync(file, `CreateObject("WScript.Shell").Run "${line}", 0, False\r\n`);
+    if (!(await running())) spawn("wscript", [file], { detached: true, stdio: "ignore" }).unref();
+  } else {
+    const q = (a) => `"${a.replace(/(["\\])/g, "\\$1")}"`;
+    writeFileSync(
+      file,
+      `[Unit]
+Description=Eclipse paper reader
+
+[Service]
+ExecStart=${argv.map(q).join(" ")}
+WorkingDirectory=${ROOT}
+Environment=${q(`PATH=${PATH}`)}
+Restart=always
+RestartSec=30
+StandardOutput=append:${LOG}
+StandardError=append:${LOG}
+
+[Install]
+WantedBy=default.target
+`,
+    );
+    quiet("systemctl", ["--user", "daemon-reload"]);
+    if (!quiet("systemctl", ["--user", "enable", "--now", "eclipse.service"])) {
+      console.error("✖ systemd 사용자 서비스를 켜지 못했어요. `systemctl --user status eclipse` 로 확인해 주세요.");
+      process.exit(1);
+    }
+  }
+  say("자동 실행을 켰어요. 이제 컴퓨터를 켜고 로그인하면 Eclipse가 뒤에서 늘 켜져 있어요.");
+  say(`주소: ${URL_}  (북마크해 두면 편해요) · 기록: ${LOG}`);
+  if (await running()) say("지금 터미널에서 켠 Eclipse는 그대로 써도 되고, 꺼도 백그라운드가 이어받아요 (30초 안에).");
+}
+
+if (cmd === "autostart") {
+  await autostart(words[1]);
+} else if (cmd === "update") {
   say("최신 버전을 받는 중…");
   try {
     update();
@@ -182,6 +299,7 @@ if (cmd === "update") {
   eclipse              실행하고 브라우저 열기
   eclipse update       최신 버전 받기 (git pull) 후 다시 준비
   eclipse dev          개발 모드로 실행 (코드 수정용)
+  eclipse autostart on   로그인하면 백그라운드에서 늘 켜 두기 (off: 끄기)
   eclipse --port 3001  다른 포트 사용 (크롬 확장 설정의 "Eclipse 주소"도 바꿔 주세요)
   eclipse --no-open    브라우저 자동 열기 끄기`);
 }

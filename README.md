@@ -35,9 +35,19 @@ eclipse update
 | --- | --- |
 | `eclipse` | 실행하고 브라우저 열기 (이미 켜져 있으면 브라우저만 열기) |
 | `eclipse update` | 최신 버전 받기 후 다시 준비 |
+| `eclipse autostart on` | 로그인하면 뒤에서 늘 켜 두기 (꺼져도 다시 켜짐) |
+| `eclipse autostart off` | 늘 켜 두기 끄기 |
 | `eclipse dev` | 개발 모드 (코드를 고칠 때) |
 | `eclipse --port 3001` | 다른 포트로 실행 |
 | `eclipse --no-open` | 브라우저 자동 열기 끄기 |
+
+**늘 켜 두기** — 매번 터미널을 열기 싫다면 한 번만:
+
+```bash
+eclipse autostart on
+```
+
+이제 컴퓨터를 켜고 로그인하면 Eclipse가 뒤에서 조용히 켜지고, 혹시 꺼져도 30초 안에 다시 켜집니다. 브라우저에서 http://127.0.0.1:3000 을 북마크해 두고 열기만 하면 돼요. 실행 기록은 `~/Eclipse/eclipse.log`. macOS는 LaunchAgent, Linux는 systemd 사용자 서비스, Windows는 시작프로그램을 씁니다. 지금 켜져 있는지 보려면 `eclipse autostart`, 끄려면 `eclipse autostart off`. (Claude Code·Codex를 새로 설치했거나 Node를 바꿨다면 `eclipse autostart on` 을 한 번 더 실행해 주세요.)
 
 `eclipse` 명령 없이 직접 실행하려면 `npm run dev` 후 http://127.0.0.1:3000 을 열어도 됩니다.
 
