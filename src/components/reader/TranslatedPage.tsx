@@ -13,6 +13,8 @@ export interface Item {
   y: number;
   w: number;
   h: number;
+  /** Rotated text (e.g. the arXiv stamp running up the margin): never part of a translated block. */
+  rot?: boolean;
 }
 
 export interface PageText {
@@ -64,8 +66,9 @@ export function pageText(pdf: PDFDocumentProxy, n: number): Promise<PageText> {
         "str" in it,
     );
     raw.forEach((it, k) => {
-      const [a, b, , d, e, f] = it.transform as number[];
+      const [a, b, c, d, e, f] = it.transform as number[];
       const fontH = Math.hypot(a, b) || Math.abs(d) || 10;
+      const rot = Math.abs(b) > Math.abs(a) * 0.2 || Math.abs(c) > Math.abs(d) * 0.2;
       const [x0, yBase] = vp.convertToViewportPoint(e, f) as number[];
       const width = it.width || it.str.length * fontH * 0.5;
       const idx = items.length;
@@ -75,6 +78,7 @@ export function pageText(pdf: PDFDocumentProxy, n: number): Promise<PageText> {
         y: (yBase - fontH * 0.92) / vp.height,
         w: width / vp.width,
         h: (fontH * 1.16) / vp.height,
+        ...(rot ? { rot } : {}),
       });
       const next = raw[k + 1]?.str ?? "";
       const dehyphen =
@@ -124,14 +128,18 @@ export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
     // Only lines whose words belong to the sentence: a loose match can span text in between
     // (a footnote between two columns of the same sentence).
     const words = new Set(seg.s.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []);
+    const flat = seg.s.toLowerCase().replace(/[^a-z0-9]/g, "");
     const all = [...set];
     const ids = all.filter((i, n) => {
-      if (!text.items[i] || text.items[i].h >= 0.06) return false;
+      if (!text.items[i] || text.items[i].rot || text.items[i].h >= 0.06) return false;
       // The first and last lines may be shared with the neighbouring sentences — always keep them.
       if (n === 0 || n === all.length - 1) return true;
       const w = text.strs[i].toLowerCase().match(/[a-z0-9]{2,}/g) ?? [];
+      const broken = /-\s*$/.test(text.strs[i]); // "im-" of "im-proved" at a line end
       return (
-        w.length === 0 || w.filter((x) => words.has(x)).length / w.length >= 0.5
+        w.length === 0 ||
+        // Pieces of words count too: small caps and font changes split "RELATED" into "R" + "ELATED".
+        w.filter((x) => words.has(x) || ((x.length >= 3 || broken) && flat.includes(x))).length / w.length >= 0.5
       );
     });
     return mainRun(ids, text.items);
@@ -234,7 +242,12 @@ export function buildBlocks(text: PageText, segs: AlignedSeg[]): Block[] {
   const inter = (a: Item, b: Item) =>
     Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
     Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  // Labels scattered inside a figure (axis names, legends) come out as one "sentence" spread over the
+  // whole figure: typesetting it as a paragraph would cover the figure, so those stay as they are.
+  const sparse = (b: Block) =>
+    b.rects.length >= 3 && b.rects.reduce((n, r) => n + r.w * r.h, 0) / Math.max(1e-6, b.box.w * b.box.h) < 0.3;
   for (const blk of raw) {
+    if (sparse(blk)) continue;
     const hit = out.find(
       (o) =>
         inter(o.box, blk.box) > 0.25 * Math.min(area(o.box), area(blk.box)),

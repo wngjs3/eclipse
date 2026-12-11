@@ -1,3 +1,8 @@
+// A sentence ends at . ! ? before a capital/number, but not after "Fig." "Eq." "et al." "e.g." an
+// initial ("J."), nor after the label a caption starts with ("Fig. 1. Overview…").
+const SENTENCE_END =
+  /(?<!\b(?:Fig|Figs|Eq|Eqs|Sec|Secs|Tab|Ref|Refs|No|Nos|vs|cf|al|resp|approx|Dr|Prof|Mr|Ms|St|Jr|Inc|Ltd|[A-Z]|e\.g|i\.e)\.)(?<!^[IVX]{1,5}\.)(?<!^(?:Fig|Figure|Table|Tab|Algorithm)\.?\s*\d+[.:])(?<=[.!?])\s+(?=[A-Z0-9(["“])/;
+
 /**
  * Splits a page's extracted text into sentences — the units page translation works in.
  * Shared by the server (numbered prompt) and the client (how many parts to translate in parallel).
@@ -5,6 +10,9 @@
  */
 export function pageSentences(page: string): string[] {
   const lines = page
+    // The arXiv stamp printed sideways in the margin ("arXiv:2610.36685v1 [cs.RO] 27 Oct 2026")
+    // is extracted glued to the body text.
+    .replace(/arXiv:\d{4}\.\d{4,5}(v\d+)?\s*\[[^\]\n]{1,24}\]\s*\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}/g, "\n")
     .replace(/([a-z])-\n([a-z])/g, "$1$2")
     .split("\n")
     .map((l) => l.trim())
@@ -34,8 +42,15 @@ export function pageSentences(page: string): string[] {
       line.length < 70 &&
       !/[.!?:;,]$/.test(line) &&
       line.split(/\s+/).length <= 8 &&
-      /^(\d+(\.\d+)*\.?\s+[A-Z]|[A-Z][A-Za-z-]+(\s+[A-Z][A-Za-z-]+){0,6}$)/.test(line);
-    if (heading) {
+      // "3.1 Method", "Related Work", and IEEE-style "I. INTRODUCTION" / "A. Data Collection"
+      /^(\d+(\.\d+)*\.?\s+[A-Z]|[IVX]{1,5}\.\s+[A-Z]|[A-H]\.\s+[A-Z]|[A-Z][A-Za-z-]+(\s+[A-Z][A-Za-z-]+){0,6}$)/.test(line);
+    // "Abstract—…" / "Index Terms—…" and captions ("Fig. 1. …") start a new paragraph.
+    const section =
+      /^(abstract|index terms|keywords|ccs concepts)\b/i.test(line) || /^(fig(ure)?|table|tab|algorithm)\.?\s*\d+[.:]\s/i.test(line);
+    if (section && !heading) {
+      if (cur) blocks.push(cur);
+      cur = line;
+    } else if (heading) {
       if (cur) blocks.push(cur);
       blocks.push(line);
       cur = "";
@@ -43,7 +58,7 @@ export function pageSentences(page: string): string[] {
   }
   if (cur) blocks.push(cur);
   return blocks
-    .flatMap((b) => b.replace(/\s+/g, " ").split(/(?<=[.!?])\s+(?=[A-Z0-9(["“])/))
+    .flatMap((b) => b.replace(/\s+/g, " ").split(SENTENCE_END))
     .map((s) => s.trim())
     .filter((s) => s.length > 1);
 }

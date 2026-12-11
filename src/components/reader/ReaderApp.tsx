@@ -301,9 +301,26 @@ function Reader({ id }: { id: string }) {
           for (let i = 1; i <= doc.numPages; i++) {
             setExtracting(`텍스트 추출 ${i}/${doc.numPages}`);
             const tc = await (await doc.getPage(i)).getTextContent();
+            const items = tc.items.filter((it) => "str" in it);
+            const sideways = (it: (typeof items)[number]) => {
+              const [a, b, c, d] = it.transform as number[];
+              return Math.abs(b) > Math.abs(a) * 0.2 || Math.abs(c) > Math.abs(d) * 0.2;
+            };
+            // Sideways text in the margin (the arXiv stamp) isn't body text — unless most of the page is
+            // sideways (a rotated table).
+            const total = items.reduce((n, it) => n + it.str.length, 0);
+            const turned = items.reduce((n, it) => n + (sideways(it) ? it.str.length : 0), 0);
+            const skipSideways = turned < total * 0.3;
             let t = "";
-            for (const item of tc.items) {
-              if ("str" in item) t += item.str + (item.hasEOL ? "\n" : "");
+            let lastY: number | null = null;
+            for (const item of items) {
+              if (skipSideways && sideways(item)) continue;
+              const [a, b, , d, , f] = item.transform as number[];
+              const size = Math.hypot(a, b) || Math.abs(d) || 10;
+              // A jump elsewhere on the page with no line end in between (footnote → figure label) is a new line.
+              if (item.str && lastY !== null && Math.abs(f - lastY) > size * 1.5 && t && !t.endsWith("\n")) t += "\n";
+              if (item.str) lastY = f;
+              t += item.str + (item.hasEOL ? "\n" : "");
             }
             texts.push(t.replace(/[ \t]+\n/g, "\n").trim());
           }

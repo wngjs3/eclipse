@@ -82,23 +82,58 @@ export function findSentence(index: PageIndex, sentence: string, from = 0): [num
   return findInNorm(index.norm, sentence, from);
 }
 
+// The page text without spaces and hyphens, with each character's index in the full string: pdf.js
+// splits items mid-word (superscripts "Wu∗1,2", font changes) and hyphenation is undone differently,
+// so spacing and hyphens differ from the extracted text.
+const compactCache = new Map<string, { c: string; at: number[] }>();
+function compactOf(norm: string) {
+  let hit = compactCache.get(norm);
+  if (hit) return hit;
+  let c = "";
+  const at: number[] = [];
+  for (let i = 0; i < norm.length; i++) {
+    if (norm[i] === " " || norm[i] === "-") continue;
+    c += norm[i];
+    at.push(i);
+  }
+  hit = { c, at };
+  if (compactCache.size > 60) compactCache.clear();
+  compactCache.set(norm, hit);
+  return hit;
+}
+
 /** Same search on any normalized page string (e.g. one built from pdf.js text content). */
 export function findInNorm(norm: string, sentence: string, from = 0): [number, number] | null {
-  const index = { norm };
   const s = normalize(sentence);
   if (s.length < 2) return null;
-  let at = index.norm.indexOf(s, from);
-  if (at < 0) at = index.norm.indexOf(s);
+  let at = norm.indexOf(s, from);
+  if (at < 0) at = norm.indexOf(s);
   if (at >= 0) return [at, at + s.length];
-  // PDF text often differs slightly (ligatures, math); anchor on the first and last words.
-  const head = s.slice(0, Math.min(28, s.length));
-  const tail = s.slice(-Math.min(20, s.length));
-  let a = index.norm.indexOf(head, from);
-  if (a < 0) a = index.norm.indexOf(head);
+  // Ignore spacing; then, as PDF text often differs slightly (ligatures, math), anchor on the start and end.
+  const { c, at: pos } = compactOf(norm);
+  const sc = s.replace(/[ -]/g, "");
+  if (sc.length < 2) return null;
+  let lo = 0;
+  let hi = pos.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (pos[mid] < from) lo = mid + 1;
+    else hi = mid;
+  }
+  const find = (needle: string, start: number) => {
+    const k = c.indexOf(needle, start);
+    return k >= 0 ? k : c.indexOf(needle);
+  };
+  const range = (a: number, b: number): [number, number] => [pos[a], pos[Math.min(pos.length - 1, b - 1)] + 1];
+  const k = find(sc, lo);
+  if (k >= 0) return range(k, k + sc.length);
+  const head = sc.slice(0, Math.min(24, sc.length));
+  const tail = sc.slice(-Math.min(16, sc.length));
+  const a = find(head, lo);
   if (a < 0) return null;
-  const b = index.norm.indexOf(tail, a);
-  if (b < 0 || b - a > s.length * 1.6 + 40) return [a, Math.min(index.norm.length, a + s.length)];
-  return [a, b + tail.length];
+  const b = c.indexOf(tail, a);
+  if (b < 0 || b - a > sc.length * 1.6 + 30) return range(a, Math.min(c.length, a + sc.length));
+  return range(a, b + tail.length);
 }
 
 /** Page-relative boxes (fractions) for a normalized character range. */
