@@ -126,7 +126,7 @@ export function SaveToLibraryDialog({ paper, onClose, onSaved }: { paper: PaperM
           <span className="truncate">{folder ? folder.split("/").join(" / ") : "라이브러리 (폴더 없음)"}</span>
         </div>
 
-        <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-gray-200 p-1" style={{ maxHeight: 360 }}>
+        <div className="mt-2 min-h-0 flex-1 overflow-y-auto rounded-xl border border-gray-200 p-1" style={{ maxHeight: 260 }}>
           <div className="flex items-center">
             <div className="min-w-0 flex-1">{row(null)}</div>
             <button
@@ -170,9 +170,28 @@ export function SaveToLibraryDialog({ paper, onClose, onSaved }: { paper: PaperM
           )}
         </div>
 
+        {/* Tags and memo are what people add while saving, so they're always shown. */}
+        <div className="mt-3 grid grid-cols-[56px_1fr] items-center gap-x-3 gap-y-2 px-1 text-[13px]">
+              <label htmlFor="sd-tags" className="text-gray-500">
+                태그
+              </label>
+              <input id="sd-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="쉼표로 구분 (예: RAG, 읽을 것)" className="rounded-lg border border-gray-200 px-2.5 py-1.5 outline-none focus:border-violet-400" />
+              <label htmlFor="sd-memo" className="self-start pt-1.5 text-gray-500">
+                메모
+              </label>
+              <textarea
+                id="sd-memo"
+                value={memo}
+                onChange={(e) => setMemo(e.target.value)}
+                rows={2}
+                placeholder="이 논문이 왜 중요한지, 어디에 쓸지 짧게 적어 두세요"
+                className="resize-none rounded-lg border border-gray-200 px-2.5 py-1.5 leading-5 outline-none focus:border-violet-400"
+              />
+        </div>
+
         <div className="mt-3 rounded-xl border border-gray-200">
           <button type="button" onClick={() => setEditOpen((v) => !v)} className="flex w-full items-center px-4 py-2.5 text-[14px] font-semibold text-gray-800" aria-expanded={editOpen}>
-            문서 편집 <span className="ml-1.5 text-xs font-normal text-gray-400">제목·저자·연도·DOI·태그·메모</span>
+            문서 정보 <span className="ml-1.5 text-xs font-normal text-gray-400">제목·저자·연도·DOI</span>
             <ChevronDown className={cn("ml-auto size-4 text-gray-400 transition", editOpen && "rotate-180")} />
           </button>
           {editOpen && (
@@ -193,21 +212,6 @@ export function SaveToLibraryDialog({ paper, onClose, onSaved }: { paper: PaperM
                 DOI
               </label>
               <input id="sd-doi" value={doi} onChange={(e) => setDoi(e.target.value)} placeholder="10.1007/… (BibTeX를 정확하게 가져올 때 써요)" className="rounded-lg border border-gray-200 px-2.5 py-1.5 font-mono text-xs outline-none focus:border-violet-400" />
-              <label htmlFor="sd-tags" className="text-gray-500">
-                태그
-              </label>
-              <input id="sd-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="쉼표로 구분 (예: RAG, 읽을 것)" className="rounded-lg border border-gray-200 px-2.5 py-1.5 outline-none focus:border-violet-400" />
-              <label htmlFor="sd-memo" className="self-start pt-1.5 text-gray-500">
-                메모
-              </label>
-              <textarea
-                id="sd-memo"
-                value={memo}
-                onChange={(e) => setMemo(e.target.value)}
-                rows={3}
-                placeholder="이 논문이 왜 중요한지, 어디에 쓸지 짧게 적어 두세요"
-                className="resize-none rounded-lg border border-gray-200 px-2.5 py-1.5 leading-5 outline-none focus:border-violet-400"
-              />
             </div>
           )}
         </div>

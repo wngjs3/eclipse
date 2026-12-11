@@ -110,7 +110,7 @@ export function ShareMenu({
         setBibNote(describeBib(r));
         return copy(kind, r.bibtex);
       }
-      setBibNote("BibTeX를 찾지 못해 논문 정보로 만들었어요. 라이브러리에 저장 → 문서 편집에서 DOI를 넣으면 정확해져요.");
+      setBibNote("BibTeX를 찾지 못해 논문 정보로 만들었어요. 라이브러리에 저장 → 문서 정보에서 DOI를 넣으면 정확해져요.");
     }
     let l = lookup;
     if (!l) {
