@@ -196,10 +196,14 @@ export async function fetchBibtex(paper: PaperMeta, firstPage: string): Promise<
         : (paper.authors ?? "").split(/\s*[;,]\s*/).filter((a) => a && !/외\s*\d+명/.test(a));
   // The paper's real title — not a name you gave it in the library (that may be a Korean note).
   const title = (src?.fields.title ?? s2?.title ?? paper.title).replace(/[{}]/g, "");
+  // DBLP keys end with the publication year ("conf/iclr/HuSWALWWC22" → 2022): Semantic Scholar often
+  // gives the arXiv year instead for papers that appeared at a conference later.
+  const keyYear = /^(?:conf|journals)\/.*?(\d{2})[a-z]?$/.exec(dblpKey ?? "")?.[1];
+  const dblpYear = keyYear ? (Number(keyYear) >= 50 ? 1900 : 2000) + Number(keyYear) : null;
   const year =
     kind === "arxiv"
       ? (arxivYear(arxiv) ?? s2?.year ?? paper.year ?? null)
-      : (published?.fields.year ?? s2?.year ?? reg?.fields.year ?? paper.year ?? null);
+      : (published?.fields.year ?? dblpYear ?? s2?.year ?? reg?.fields.year ?? paper.year ?? null);
 
   const bibtex = styleBibtex({
     kind,
