@@ -13,6 +13,18 @@ import type {
 
 export type DocKind = "highlights" | "references" | "keywords" | "tldr" | "refsummaries" | "autohl" | "note" | "drawings" | "related" | "chats";
 
+/** A paper's BibTeX as the API returns it. */
+export interface BibEntry {
+  bibtex: string; // what to copy: your edit, else the styled entry
+  styled: string;
+  original: string | null;
+  edited: boolean;
+  source: "dblp" | "doi" | "arxiv" | "semanticscholar" | "metadata";
+  kind: "conference" | "journal" | "arxiv" | "openreview" | "web";
+  doi: string | null;
+  complete?: boolean;
+}
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -27,10 +39,24 @@ export const api = {
     fetch("/api/papers/citations", { cache: "no-store" }).then((r) =>
       json<{ counts: Record<string, number | null>; remaining: number }>(r),
     ),
-  bibtex: (id: string) =>
-    fetch(`/api/papers/${id}/bibtex`, { cache: "no-store" }).then((r) =>
-      json<{ bibtex: string | null; source?: "doi" | "arxiv" | "semanticscholar"; doi?: string | null }>(r),
+  bibtex: (id: string, refresh = false) =>
+    fetch(`/api/papers/${id}/bibtex${refresh ? "?refresh=1" : ""}`, { cache: "no-store" }).then((r) => json<BibEntry>(r)),
+  searchText: (q: string) =>
+    fetch(`/api/search?q=${encodeURIComponent(q)}`, { cache: "no-store" }).then((r) =>
+      json<{ hits: { id: string; page: number; count: number; snippet: string }[] }>(r),
     ),
+  exportBib: (ids: string[]) =>
+    fetch("/api/bib", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ids }),
+    }).then((r) => json<{ bib: string; count: number; missing: number; libraryFile: string }>(r)),
+  saveBibtex: (id: string, bibtex: string | null) =>
+    fetch(`/api/papers/${id}/bibtex`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bibtex }),
+    }).then((r) => json<BibEntry>(r)),
   getPaper: (id: string) => fetch(`/api/papers/${id}`, { cache: "no-store" }).then((r) => json<PaperMeta>(r)),
   uploadPaper: (file: File) => {
     const form = new FormData();

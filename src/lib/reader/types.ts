@@ -42,6 +42,12 @@ export interface PaperMeta {
   citationsAt?: string;
   /** The paper's own DOI (found in the PDF, its source link or Semantic Scholar, or typed in). */
   doi?: string;
+  /** BibTeX citation key (\\cite{…}); generated once, then kept stable unless the reader edits it. */
+  citeKey?: string;
+  /** Fingerprint of the PDF file, to spot the same paper added twice. */
+  sha256?: string;
+  /** Set on an add request's answer when the paper was already in the library. */
+  duplicate?: boolean;
 }
 
 export interface ChatMessage {

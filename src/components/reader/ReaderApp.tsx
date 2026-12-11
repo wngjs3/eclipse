@@ -600,8 +600,10 @@ function Reader({ id }: { id: string }) {
   useEffect(() => {
     if (restoredRef.current || !fitDone || !paper) return;
     restoredRef.current = true;
-    if (paper.lastPage > 1)
-      requestAnimationFrame(() => jump(paper.lastPage, false));
+    // ?page=N (e.g. from a full-text search hit) wins over the last page read.
+    const asked = Number(new URLSearchParams(window.location.search).get("page"));
+    const target = Number.isInteger(asked) && asked >= 1 ? asked : paper.lastPage;
+    if (target > 1) requestAnimationFrame(() => jump(target, false));
   }, [fitDone, paper, jump]);
 
   /** Fit pages to the width; in translation mode, page and translation share it. */

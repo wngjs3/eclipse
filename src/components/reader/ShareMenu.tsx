@@ -6,6 +6,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { cn } from "@/lib/utils";
 import type { PaperLookup, PaperMeta } from "@/lib/reader/types";
 import { api } from "./client-api";
+import { BibtexDialog, bibNote as describeBib } from "./BibtexDialog";
 import { buildPdf, printBytes, saveBytes } from "./exportPdf";
 
 const arxivOf = (p: PaperMeta) => /(\d{4}\.\d{4,5})/.exec(p.source ?? "")?.[1] ?? /(\d{4}\.\d{4,5})/.exec(p.fileName)?.[1] ?? null;
@@ -64,6 +65,7 @@ export function ShareMenu({
   const [citeBusy, setCiteBusy] = useState<"bibtex" | "apa" | null>(null);
   const [lookup, setLookup] = useState<PaperLookup | null>(null);
   const [bibNote, setBibNote] = useState<string | null>(null);
+  const [bibOpen, setBibOpen] = useState(false);
   const [work, setWork] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -101,20 +103,14 @@ export function ShareMenu({
   const citation = async (kind: "bibtex" | "apa") => {
     setCiteBusy(kind);
     if (kind === "bibtex") {
-      // The publisher's own entry via the DOI (or arXiv's), exactly as reference managers import it.
+      // One consistent style (full venue names, fixed field sets, no url) from DOI / DBLP / arXiv / Semantic Scholar.
       const r = await api.bibtex(paper.id).catch(() => null);
       if (r?.bibtex) {
         setCiteBusy(null);
-        setBibNote(
-          r.source === "doi"
-            ? `DOI ${r.doi} 기준 BibTeX를 복사했어요.`
-            : r.source === "arxiv"
-              ? "arXiv 공식 BibTeX를 복사했어요."
-              : "Semantic Scholar의 BibTeX를 복사했어요.",
-        );
+        setBibNote(describeBib(r));
         return copy(kind, r.bibtex);
       }
-      setBibNote("DOI를 찾지 못해 논문 정보로 BibTeX를 만들었어요. 라이브러리에 저장 → 문서 편집에서 DOI를 넣으면 정확해져요.");
+      setBibNote("BibTeX를 찾지 못해 논문 정보로 만들었어요. 라이브러리에 저장 → 문서 편집에서 DOI를 넣으면 정확해져요.");
     }
     let l = lookup;
     if (!l) {
@@ -148,6 +144,7 @@ export function ShareMenu({
 
   return (
     <div className="relative" ref={ref}>
+      {bibOpen && <BibtexDialog paper={paper} onClose={() => setBibOpen(false)} />}
       <button
         type="button"
         title="공유·내보내기"
@@ -240,6 +237,9 @@ export function ShareMenu({
               ))}
             </div>
             {bibNote && <p data-bib-note className="px-1 text-[11px] leading-4 text-gray-500">{bibNote}</p>}
+            <button type="button" onClick={() => setBibOpen(true)} className="w-full px-1 text-left text-[11px] text-violet-700 hover:underline">
+              BibTeX 보기·편집 →
+            </button>
           </div>
 
           <div className="mt-3 border-t border-gray-100 pt-3">

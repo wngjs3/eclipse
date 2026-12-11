@@ -11,6 +11,7 @@ import {
   Link2,
   Loader2,
   MoreHorizontal,
+  FileCode2,
   Quote,
   Pencil,
   Search,
@@ -24,11 +25,14 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { timeAgo } from "./ReaderNav";
 import { cn } from "@/lib/utils";
 import type { PaperMeta } from "@/lib/reader/types";
 import { api } from "./client-api";
 import { EclipseLogo } from "./EclipseLogo";
+import { BibtexDialog } from "./BibtexDialog";
+import { ExportBibMenu } from "./ExportBibMenu";
 import { ProviderControls } from "./ProviderControls";
 import { SettingsProvider, themeProps, useSettings } from "./settings";
 import "./reader.css";
@@ -41,6 +45,14 @@ type View =
   | { kind: "recent" }
   | { kind: "folder"; path: string }
   | { kind: "tag"; tag: string };
+interface TextHit {
+  id: string;
+  page: number;
+  count: number;
+  snippet: string;
+}
+const NO_HITS: Record<string, TextHit> = {};
+
 type Sort = "recent" | "added" | "title" | "year" | "cited";
 
 const inFolder = (f: string | null | undefined, root: string) =>
@@ -65,9 +77,11 @@ function Library() {
   const [view, setView] = useState<View>({ kind: "all" });
   const [sort, setSort] = useState<Sort>("recent");
   const [query, setQuery] = useState("");
+  const [textHits, setTextHits] = useState<Record<string, TextHit>>({});
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -123,15 +137,18 @@ function Library() {
     );
     if (list.length === 0) return setError("PDF 파일만 추가할 수 있어요.");
     setError(null);
+    const dups: string[] = [];
     for (const [i, f] of list.entries()) {
       setBusy(`업로드 중 ${i + 1}/${list.length}: ${f.name}`);
       try {
         const meta = await api.uploadPaper(f);
-        if (folder) await api.updatePaper(meta.id, { folder });
+        if (meta.duplicate) dups.push(meta.title);
+        else if (folder) await api.updatePaper(meta.id, { folder });
       } catch (e) {
         setError(`${f.name}: ${(e as Error).message}`);
       }
     }
+    if (dups.length) setNotice(`이미 라이브러리에 있는 논문이라 다시 추가하지 않았어요: ${dups.join(", ")}`);
     setBusy(null);
     refresh();
   };
@@ -143,6 +160,12 @@ function Library() {
     setError(null);
     try {
       const meta = await api.importUrl(url.trim());
+      if (meta.duplicate) {
+        // Already saved: open the copy you have instead of adding it again.
+        setUrl("");
+        router.push(`/paper/${meta.id}`);
+        return;
+      }
       if (currentFolder && !meta.folder)
         await api.updatePaper(meta.id, { folder: currentFolder });
       setUrl("");
@@ -195,6 +218,24 @@ function Library() {
     );
   }, [papers]);
 
+  // Full-text search: papers whose text mentions the query, with where.
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) return;
+    let alive = true;
+    const t = setTimeout(() => {
+      void api
+        .searchText(q)
+        .then((r) => alive && setTextHits(Object.fromEntries(r.hits.map((h) => [h.id, h]))))
+        .catch(() => undefined);
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [query]);
+  const shownHits = query.trim().length >= 2 ? textHits : NO_HITS;
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     let list = (papers ?? []).filter((p) => {
@@ -205,8 +246,10 @@ function Library() {
       if (view.kind === "tag" && !(p.tags ?? []).includes(view.tag))
         return false;
       if (!q) return true;
-      return [p.title, p.authors ?? "", p.fileName, p.memo ?? "", ...(p.tags ?? [])].some(
-        (s) => s.toLowerCase().includes(q),
+      return (
+        [p.title, p.authors ?? "", p.fileName, p.memo ?? "", p.citeKey ?? "", p.doi ?? "", ...(p.tags ?? [])].some((s) =>
+          s.toLowerCase().includes(q),
+        ) || !!shownHits[p.id]
       );
     });
     const by: Record<Sort, (a: PaperMeta, b: PaperMeta) => number> = {
@@ -221,7 +264,7 @@ function Library() {
     };
     list = [...list].sort(view.kind === "recent" ? by.recent : by[sort]);
     return list;
-  }, [papers, view, query, sort]);
+  }, [papers, view, query, sort, shownHits]);
 
   const viewTitle =
     view.kind === "all"
@@ -312,7 +355,7 @@ function Library() {
                 <input
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
-                  placeholder="arXiv 링크·ID(예: 2401.12345) 또는 PDF URL"
+                  placeholder="arXiv 링크·ID, DOI(예: 10.1145/…) 또는 PDF URL"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none"
                 />
                 <button
@@ -334,6 +377,14 @@ function Library() {
             {busy && (
               <p className="mt-3 flex items-center gap-2 text-sm text-gray-600">
                 <Loader2 className="size-4 animate-spin" /> {busy}
+              </p>
+            )}
+            {notice && (
+              <p data-notice className="mt-3 flex items-center gap-2 text-sm text-amber-700">
+                {notice}
+                <button type="button" aria-label="닫기" onClick={() => setNotice(null)} className="rounded p-0.5 hover:bg-amber-50">
+                  <X className="size-3.5" />
+                </button>
               </p>
             )}
             {error && (
@@ -362,6 +413,7 @@ function Library() {
               </span>
             </h2>
             <div className="ml-auto flex items-center gap-2">
+              <ExportBibMenu ids={filtered.map((p) => p.id)} name={viewTitle} />
               {view.kind !== "recent" && (
                 <select
                   value={sort}
@@ -381,7 +433,7 @@ function Library() {
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="제목·저자·태그 검색"
+                  placeholder="제목·저자·태그·본문 검색"
                   aria-label="논문 검색"
                   className="min-w-0 flex-1 bg-transparent text-sm outline-none"
                 />
@@ -414,6 +466,8 @@ function Library() {
                   onPatch={(patch) => void patchPaper(p.id, patch)}
                   onTag={(t) => setView({ kind: "tag", tag: t })}
                   onDeleted={refresh}
+                  hit={shownHits[p.id]}
+                  query={query.trim()}
                 />
               ))}
             </ul>
@@ -772,7 +826,11 @@ function PaperCard({
   onPatch,
   onTag,
   onDeleted,
+  hit,
+  query,
 }: {
+  hit?: TextHit;
+  query?: string;
   paper: PaperMeta;
   folders: string[];
   showFolder: boolean;
@@ -783,6 +841,8 @@ function PaperCard({
   const [editing, setEditing] = useState<"title" | "tags" | "memo" | null>(null);
   const [menu, setMenu] = useState(false);
   const [bib, setBib] = useState<"busy" | "done" | "fail" | null>(null);
+  const [bibOpen, setBibOpen] = useState(false);
+  const [keyCopied, setKeyCopied] = useState(false);
   const [title, setTitle] = useState(paper.title);
   const progress =
     paper.pages > 0 ? Math.round((paper.lastPage / paper.pages) * 100) : 0;
@@ -841,6 +901,17 @@ function PaperCard({
             </span>
           )}
         </p>
+      )}
+      {hit && (
+        <Link
+          href={`/paper/${paper.id}?page=${hit.page}`}
+          className="relative z-10 mt-2 ml-8 block rounded-lg bg-amber-50/70 px-2.5 py-1.5 text-xs leading-5 text-gray-600 hover:bg-amber-50"
+        >
+          <span className="font-medium text-amber-800">
+            본문 {hit.page}쪽{hit.count > 1 ? ` 외 ${hit.count - 1}곳` : ""}
+          </span>{" "}
+          <Highlighted text={hit.snippet} query={query ?? ""} />
+        </Link>
       )}
       {editing === "memo" ? (
         <form
@@ -945,6 +1016,21 @@ function PaperCard({
             </>
           )}
         </div>
+        {paper.citeKey && (
+          <button
+            type="button"
+            title="LaTeX 인용 명령 복사"
+            onClick={() => {
+              void navigator.clipboard.writeText(`\\cite{${paper.citeKey}}`).then(() => {
+                setKeyCopied(true);
+                setTimeout(() => setKeyCopied(false), 1200);
+              });
+            }}
+            className="relative z-10 mt-1.5 max-w-full truncate rounded bg-gray-50 px-1.5 py-0.5 font-mono text-[11px] text-gray-500 hover:bg-violet-50 hover:text-violet-700"
+          >
+            {keyCopied ? "복사됨" : `\\cite{${paper.citeKey}}`}
+          </button>
+        )}
         {paper.pages > 0 && (
           <div className="mt-2 h-1 overflow-hidden rounded-full bg-gray-100">
             <div
@@ -968,6 +1054,7 @@ function PaperCard({
       >
         <Star className={cn("size-4", paper.favorite && "fill-current")} />
       </button>
+      {bibOpen && createPortal(<BibtexDialog paper={paper} onClose={() => setBibOpen(false)} />, document.body)}
       <div className="absolute right-3 bottom-3 z-10">
         <button
           type="button"
@@ -1033,6 +1120,16 @@ function PaperCard({
             >
               <Quote className="size-3.5" />
               {bib === "busy" ? "BibTeX 가져오는 중…" : bib === "done" ? "BibTeX 복사됨" : bib === "fail" ? "BibTeX를 못 찾았어요" : "BibTeX 복사"}
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-gray-100"
+              onClick={() => {
+                setMenu(false);
+                setBibOpen(true);
+              }}
+            >
+              <FileCode2 className="size-3.5" /> BibTeX 보기·편집
             </button>
             <label className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-gray-100">
               <FolderInput className="size-3.5 shrink-0" />
@@ -1111,5 +1208,24 @@ function ContinueReading({ papers }: { papers: PaperMeta[] }) {
         })}
       </div>
     </section>
+  );
+}
+
+/** The snippet with the searched words marked. */
+function Highlighted({ text, query }: { text: string; query: string }) {
+  if (!query) return <>{text}</>;
+  const parts = text.split(new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "ig"));
+  return (
+    <span className="line-clamp-2">
+      {parts.map((part, i) =>
+        part.toLowerCase() === query.toLowerCase() ? (
+          <mark key={i} className="rounded-sm bg-amber-200/80 px-0.5 text-gray-900">
+            {part}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
+    </span>
   );
 }

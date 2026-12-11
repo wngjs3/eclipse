@@ -1,36 +1,45 @@
 import type { NextRequest } from "next/server";
-import { fetchBibtex, type BibtexResult } from "@/lib/reader/bibtex";
+import { bibView, loadBib, saveCustomBib, writeLibraryBib } from "@/lib/reader/bibExport";
 import { assertLocal } from "@/lib/reader/local-only";
-import { assertId, getPaper, readDoc, readPageTexts, saveDoc, updatePaper } from "@/lib/reader/storage";
+import { assertId, getPaper } from "@/lib/reader/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type Cached = BibtexResult & { key: string; at: number };
-
-/** The paper's BibTeX from its DOI / arXiv / Semantic Scholar, cached per paper (`?refresh=1` to refetch). */
-export async function GET(request: NextRequest, ctx: RouteContext<"/api/papers/[id]/bibtex">) {
+async function paperOr404(request: NextRequest, id: string) {
   const denied = assertLocal(request);
-  if (denied) return denied;
-  const { id } = await ctx.params;
+  if (denied) return { error: denied };
   try {
     assertId(id);
   } catch {
-    return Response.json({ error: "invalid id" }, { status: 400 });
+    return { error: Response.json({ error: "invalid id" }, { status: 400 }) };
   }
   const paper = await getPaper(id);
-  if (!paper) return Response.json({ error: "not found" }, { status: 404 });
-  // A DOI typed in later (or a renamed paper) invalidates the cached entry.
-  const key = `${paper.doi ?? ""}|${paper.title}`;
-  const cached = await readDoc<Cached | null>(id, "bibtex", null);
-  // A fallback entry for a paper that has a DOI is retried after a day (doi.org may have been unreachable).
-  const fresh = cached?.key === key && (cached.source === "doi" || !cached.doi || Date.now() - cached.at < 24 * 3600_000);
-  if (fresh && !request.nextUrl.searchParams.has("refresh")) return Response.json(cached);
-  const pages = await readPageTexts(id);
-  const result = await fetchBibtex(paper, pages[0] ?? "");
-  if (!result) return Response.json({ bibtex: null });
-  if (result.doi && result.doi !== paper.doi) await updatePaper(id, { doi: result.doi });
-  const value: Cached = { ...result, key: `${result.doi ?? paper.doi ?? ""}|${paper.title}`, at: Date.now() };
-  await saveDoc(id, "bibtex", value);
-  return Response.json(value);
+  return paper ? { paper } : { error: Response.json({ error: "not found" }, { status: 404 }) };
+}
+
+/** The paper's BibTeX (`?refresh=1` to look it up again). */
+export async function GET(request: NextRequest, ctx: RouteContext<"/api/papers/[id]/bibtex">) {
+  const { id } = await ctx.params;
+  const r = await paperOr404(request, id);
+  if (r.error) return r.error;
+  const doc = await loadBib(r.paper, request.nextUrl.searchParams.has("refresh"));
+  void writeLibraryBib().catch(() => undefined);
+  return Response.json(bibView(doc));
+}
+
+/** Save your own version of the entry (`{ bibtex }`), or `{ bibtex: null }` to go back to the generated one. */
+export async function PUT(request: NextRequest, ctx: RouteContext<"/api/papers/[id]/bibtex">) {
+  const { id } = await ctx.params;
+  const r = await paperOr404(request, id);
+  if (r.error) return r.error;
+  const body = (await request.json().catch(() => ({}))) as { bibtex?: string | null };
+  const text = typeof body.bibtex === "string" ? body.bibtex.trim().slice(0, 20000) : "";
+  try {
+    const doc = await saveCustomBib(r.paper, text || null);
+    void writeLibraryBib().catch(() => undefined);
+    return Response.json(bibView(doc));
+  } catch (e) {
+    return Response.json({ error: (e as Error).message }, { status: 400 });
+  }
 }

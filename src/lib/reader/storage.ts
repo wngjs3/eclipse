@@ -1,9 +1,10 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile, rename } from "node:fs/promises";
 import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { arxivIdOf } from "./paperTitle";
 import type { ChatMessage, ExplanationEntry, PaperMeta } from "./types";
 
 /**
@@ -94,8 +95,32 @@ export async function findBySource(source: string): Promise<PaperMeta | null> {
   return papers.find((p) => p.source === source) ?? null;
 }
 
+const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+const arxivBase = (id: string | null) => id?.replace(/v\d+$/, "") ?? null;
+
+/** A paper already in the library that is this PDF: same file bytes, or the same arXiv paper. */
+export async function findDuplicate(pdf: Buffer, fileName: string, source: string | null): Promise<PaperMeta | null> {
+  const hash = sha256(pdf);
+  const papers = await readJson<PaperMeta[]>(libraryFile(), []);
+  const arxiv = arxivBase(arxivIdOf(source, fileName));
+  const byArxiv = arxiv ? papers.find((p) => arxivBase(arxivIdOf(p.source, p.fileName)) === arxiv) : undefined;
+  if (byArxiv) return byArxiv;
+  for (const p of papers) {
+    if (!p.sha256) {
+      // Papers added before fingerprints existed: hash them once.
+      const bytes = await readFile(path.join(paperDir(p.id), "paper.pdf")).catch(() => null);
+      if (!bytes) continue;
+      p.sha256 = sha256(bytes);
+      await updatePaper(p.id, { sha256: p.sha256 });
+    }
+    if (p.sha256 === hash) return p;
+  }
+  return null;
+}
+
 export async function addPaper(pdf: Buffer, fileName: string, source: string | null): Promise<PaperMeta> {
-  if (pdf.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("Not a PDF file");
+  if (pdf.subarray(0, 5).toString("latin1") !== "%PDF-")
+    throw new Error("PDF 파일이 아니에요 (로그인·보안 확인 웹페이지가 대신 받아졌을 수 있어요). 브라우저에서 PDF를 내려받아 끌어다 놓아 주세요.");
   const id = randomUUID();
   await mkdir(paperDir(id), { recursive: true });
   await writeFile(path.join(paperDir(id), "paper.pdf"), pdf);
@@ -109,6 +134,7 @@ export async function addPaper(pdf: Buffer, fileName: string, source: string | n
     lastOpenedAt: null,
     lastPage: 1,
     hasText: false,
+    sha256: sha256(pdf),
   };
   await withLibraryLock(async () => {
     const papers = await readJson<PaperMeta[]>(libraryFile(), []);

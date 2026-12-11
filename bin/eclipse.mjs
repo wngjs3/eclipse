@@ -111,7 +111,12 @@ function launch(dev) {
     cwd: ROOT,
     stdio: ["ignore", dev ? "inherit" : "ignore", "inherit"],
     // Lets the app offer a one-click update (it exits with UPDATE_EXIT and this process does the rest).
-    env: dev ? process.env : { ...process.env, ECLIPSE_SUPERVISED: "1" },
+    env: {
+      ...process.env,
+      ...(dev ? {} : { ECLIPSE_SUPERVISED: "1" }),
+      // Behind an HTTP(S) proxy, let Node's fetch (paper lookups, DOI, arXiv) use it too.
+      ...((process.env.HTTPS_PROXY || process.env.https_proxy) && !process.env.NODE_USE_ENV_PROXY ? { NODE_USE_ENV_PROXY: "1" } : {}),
+    },
   });
 }
 
