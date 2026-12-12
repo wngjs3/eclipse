@@ -13,7 +13,9 @@ async function init() {
   $("offline").hidden = status.up;
 
   const url = tab?.url ?? "";
-  const isPaper = looksLikePaper(url);
+  // The page's script knows about a PDF shown inside the page (IEEE, ACM…) or the PDF itself.
+  const found = tab?.id != null ? await chrome.tabs.sendMessage(tab.id, { type: "page-pdf" }).catch(() => null) : null;
+  const isPaper = !!found || looksLikePaper(url);
   $("page-title").textContent = tab?.title || url || "열린 페이지 없음";
   $("page-hint").textContent = isPaper
     ? "이 페이지의 PDF를 라이브러리에 저장하고 리더로 엽니다."
@@ -24,7 +26,10 @@ async function init() {
   $("open").addEventListener("click", async () => {
     $("open").disabled = true;
     $("open").textContent = "가져오는 중…";
-    const r = await chrome.runtime.sendMessage({ type: "import", url, tabId: tab.id });
+    // Through the page when it found a PDF (it can download behind a login), else from here.
+    const r = found
+      ? await chrome.tabs.sendMessage(tab.id, { type: "page-pdf", open: true }).catch(() => null)
+      : await chrome.runtime.sendMessage({ type: "import", url, tabId: tab.id });
     if (r?.ok) {
       window.close();
     } else {

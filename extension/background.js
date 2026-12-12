@@ -66,14 +66,15 @@ async function readError(res) {
  * Imports `url` into Eclipse and opens it. Reuses an existing paper with the same source.
  * Returns { ok, id?, error? }.
  */
-export async function importToEclipse(url, { tabId, replaceTab = false } = {}) {
+export async function importToEclipse(url, { tabId, replaceTab = false, data = null, name = null } = {}) {
   const { server } = await settings();
   if (!(await serverUp(server))) {
-    return { ok: false, error: `Eclipse 앱이 실행 중이 아니에요. 터미널에서 eclipse 폴더로 가서 "npm run dev"를 실행해 주세요. (${server})` };
+    return { ok: false, error: `Eclipse 앱이 꺼져 있어요. 터미널에서 eclipse 를 실행해 주세요 (늘 켜 두려면 eclipse autostart on). (${server})` };
   }
 
   let res;
-  const pdf = await fetchPdfHere(url);
+  // Bytes downloaded by the page itself (sites behind a login or a bot check), else fetch them here.
+  const pdf = data ? { blob: new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "application/pdf" }), name: name || fileNameFor(url, null) } : await fetchPdfHere(url);
   if (pdf) {
     const form = new FormData();
     form.append("file", pdf.blob, pdf.name);
@@ -121,6 +122,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 // ----- popup messages -----
 
+const pdfFrames = new Map(); // tabId -> URL of a PDF frame shown in that tab's page
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === "import") {
     // From the popup the tab is passed in; from the in-PDF button it is the sender's tab.
@@ -130,8 +133,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (handled.get(tabId) === msg.url) return false;
       handled.set(tabId, msg.url);
     }
-    importToEclipse(msg.url, { tabId, replaceTab: !!msg.replaceTab }).then(sendResponse);
+    importToEclipse(msg.url, { tabId, replaceTab: !!msg.replaceTab, data: msg.data ?? null, name: msg.name ?? null }).then(sendResponse);
     return true;
+  }
+  if (msg?.type === "pdf-frame") {
+    // A PDF frame filling a page (IEEE, ACM…): the page's own script shows the button. The page may not
+    // be listening yet, so it is also kept for the page to ask for ("pdf-frame-query").
+    const tabId = _sender?.tab?.id;
+    if (tabId != null) {
+      pdfFrames.set(tabId, msg.url);
+      chrome.tabs.sendMessage(tabId, { type: "show-pdf-button", url: msg.url }, { frameId: 0 }).catch(() => undefined);
+    }
+    return false;
+  }
+  if (msg?.type === "pdf-frame-query") {
+    sendResponse(pdfFrames.get(_sender?.tab?.id) ?? null);
+    return false;
   }
   if (msg?.type === "status") {
     settings().then(async (s) => sendResponse({ ...s, up: await serverUp(s.server) }));
@@ -146,6 +163,7 @@ const handled = new Map(); // tabId -> url, avoids loops while a tab redirects
 
 chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   if (change.status !== "loading" || !tab.url) return;
+  pdfFrames.delete(tabId); // a new page: its PDF frames report again
   const { autoOpen, server } = await settings();
   if (!autoOpen || tab.url.startsWith(server) || !looksLikePaper(tab.url)) return;
   if (handled.get(tabId) === tab.url) return;
@@ -154,7 +172,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   if (!r.ok) notify(r.error);
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => handled.delete(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  handled.delete(tabId);
+  pdfFrames.delete(tabId);
+});
 
 // ----- settings from the Eclipse app (Settings → 기본 설정) -----
 

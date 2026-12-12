@@ -1,8 +1,11 @@
 // Floating "Eclipse로 열기" button on PDFs shown in Chrome's built-in viewer.
-// Runs on every page but exits immediately unless the document itself is a PDF.
+// Runs on every page and frame but does nothing unless there is a PDF: the document itself, a PDF
+// frame covering the page (IEEE, ACM and other sites wrap their PDFs in a page), or a big <embed>.
 (() => {
-  if (document.contentType !== "application/pdf" || window.top !== window || window.__eclipseButton) return;
+  if (window.__eclipseButton) return;
   window.__eclipseButton = true;
+  const isPdf = document.contentType === "application/pdf";
+  const isTop = window.top === window;
 
   const DEFAULTS = { showButton: true, hiddenSites: [], autoOpen: false, server: "http://127.0.0.1:3000" };
 
@@ -24,18 +27,108 @@
       return /context invalidated|receiving end does not exist/i.test(text) ? { ok: false, stale: true } : { ok: false, error: text };
     }
   };
-  const site = location.protocol === "file:" ? "file" : location.hostname;
 
-  chrome.storage.local.get(DEFAULTS, async (s) => {
-    const sess = await chrome.storage.session?.get({ autoOpenSession: false }).catch(() => ({})) ?? {};
-    if (s.autoOpen || sess.autoOpenSession) {
-      // Covers PDFs whose URL doesn't end in .pdf (e.g. arxiv.org/pdf/2510.14513v3).
-      void send({ type: "import", url: location.href, replaceTab: true, auto: true });
-      return;
+  /**
+   * Downloads the PDF here, in the page: same origin with the reader's cookies, so sites behind a
+   * login or a bot check (ACM, IEEE) hand it over. Null if the page can't (another origin, not a PDF).
+   */
+  async function grab(url) {
+    try {
+      const res = await fetch(url, { credentials: "include" });
+      if (!res.ok) return null;
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > 120 * 1024 * 1024) return null;
+      if (String.fromCharCode(...new Uint8Array(buf, 0, 5)) !== "%PDF-") return null;
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      const cd = res.headers.get("content-disposition") ?? "";
+      const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd);
+      return { data: btoa(bin), name: m ? decodeURIComponent(m[1]) : null };
+    } catch {
+      return null;
     }
-    if (!s.showButton || s.hiddenSites.includes(site)) return;
-    mount();
-  });
+  }
+
+  /** Imports the PDF at `url` (bytes from here when possible, else the extension fetches it). */
+  async function importPdf(url, extra = {}) {
+    const pdf = await grab(url);
+    return send({ type: "import", url, ...(pdf ?? {}), ...extra });
+  }
+
+  // A PDF in a frame: tell the top page, which shows the button (a frame can't place it over the page).
+  if (!isTop) {
+    if (isPdf && innerWidth >= 300 && innerHeight >= 300) void send({ type: "pdf-frame", url: location.href });
+    return;
+  }
+
+  const site = location.protocol === "file:" ? "file" : location.hostname;
+  let pdfUrl = null;
+
+  function offer(url) {
+    if (pdfUrl || !connected()) return;
+    pdfUrl = url;
+    chrome.storage.local.get(DEFAULTS, async (s) => {
+      const sess = (await chrome.storage.session?.get({ autoOpenSession: false }).catch(() => ({}))) ?? {};
+      if (s.autoOpen || sess.autoOpenSession) {
+        // Covers PDFs whose URL doesn't end in .pdf (e.g. arxiv.org/pdf/2510.14513v3).
+        void importPdf(url, { replaceTab: true, auto: true });
+        return;
+      }
+      if (!s.showButton || s.hiddenSites.includes(site)) return;
+      mount();
+    });
+  }
+
+  if (connected()) {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg?.type === "show-pdf-button" && msg.url) offer(msg.url);
+      // The toolbar popup opens the PDF through the page, so a wrapped PDF is found and downloaded here.
+      if (msg?.type === "page-pdf") {
+        if (!pdfUrl) {
+          sendResponse(null);
+          return false;
+        }
+        if (!msg.open) {
+          sendResponse({ url: pdfUrl });
+          return false;
+        }
+        importPdf(pdfUrl).then(sendResponse);
+        return true;
+      }
+      return false;
+    });
+  }
+
+  if (isPdf) offer(location.href);
+  else {
+    // A page that is mostly one embedded PDF (<embed>/<object>, or an <iframe> of a .pdf). Other PDF
+    // frames report themselves ("pdf-frame" → "show-pdf-button").
+    const scan = () => {
+      if (pdfUrl) return;
+      const area = innerWidth * innerHeight;
+      for (const el of document.querySelectorAll("embed, object, iframe")) {
+        const src = el.getAttribute("src") || el.getAttribute("data") || "";
+        const type = (el.getAttribute("type") || "").toLowerCase();
+        if (!src || /^(about|javascript|blob|data):/i.test(src)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width * r.height < area * 0.5) continue;
+        if (type === "application/pdf" || /\.pdf(\?|#|$)/i.test(src)) {
+          try {
+            offer(new URL(src, location.href).href);
+          } catch {
+            /* bad URL */
+          }
+          return;
+        }
+      }
+    };
+    // A PDF frame that reported before this script was listening.
+    void send({ type: "pdf-frame-query" }).then((url) => typeof url === "string" && offer(url));
+    scan();
+    setTimeout(scan, 1500);
+    setTimeout(scan, 4000);
+  }
 
   function mount() {
     const host = document.createElement("div");
@@ -100,7 +193,7 @@
       label.textContent = "가져오는 중…";
       msg.classList.remove("on");
       menu.classList.remove("on");
-      const r = await send({ type: "import", url: location.href });
+      const r = await importPdf(pdfUrl);
       open.removeAttribute("disabled");
       if (r?.stale) {
         label.textContent = "Eclipse로 열기";
