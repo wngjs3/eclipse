@@ -101,6 +101,14 @@ function buildIfNeeded() {
 /** Pull the latest version from GitHub and rebuild. Throws when a step fails. */
 function update() {
   if (!existsSync(path.join(ROOT, ".git"))) throw new Error("git으로 받은 폴더가 아니에요. https://github.com/wngjs3/eclipse 에서 새로 받아 주세요.");
+  // npm rewrites package-lock.json on install (another npm version, the `eclipse` command entry). It is a
+  // generated file, so local changes to it must never block an update.
+  if (git(["status", "--porcelain", "--", "package-lock.json"])) run("git", ["checkout", "--", "package-lock.json"]);
+  const changed = git(["status", "--porcelain", "--untracked-files=no"]);
+  if (changed)
+    throw new Error(
+      `이 폴더에서 바뀐 파일이 있어서 업데이트를 멈췄어요:\n${changed}\n고친 적이 없다면 되돌리고 다시 해 주세요:  git -C "${ROOT}" checkout -- .  &&  eclipse update`,
+    );
   run("git", ["pull", "--ff-only"]);
   installIfNeeded();
   buildIfNeeded();
