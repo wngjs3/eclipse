@@ -81,7 +81,14 @@ function installIfNeeded() {
   const want = existsSync(lock) ? readFileSync(lock, "utf8").length + ":" + git(["log", "-1", "--format=%H", "--", "package-lock.json"]) : "";
   if (!(existsSync(path.join(ROOT, "node_modules", "next")) && existsSync(stamp) && readFileSync(stamp, "utf8") === want)) {
     say("필요한 파일을 설치하는 중이에요 (처음 한 번, 1~2분)…");
-    run(npm, ["install", "--no-audit", "--no-fund"]);
+    // `npm ci` installs exactly what package-lock.json lists and never rewrites it; a rewritten lockfile
+    // is a local change that would block the next `git pull`.
+    try {
+      run(npm, ["ci", "--no-audit", "--no-fund"]);
+    } catch {
+      run(npm, ["install", "--no-audit", "--no-fund"]);
+      if (git(["status", "--porcelain", "--", "package-lock.json"])) git(["checkout", "--", "package-lock.json"]);
+    }
     writeFileSync(stamp, want);
   }
   // pdf.js worker, decoders (scanned PDFs), fonts and character maps → public/pdfjs/

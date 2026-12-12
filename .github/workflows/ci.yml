@@ -24,6 +24,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # A lockfile that doesn't match package.json makes `npm install` rewrite it on users' machines,
+      # and that local change then blocks `git pull` (eclipse update).
+      - name: package-lock.json matches package.json
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          git diff --exit-code package-lock.json || { echo "::error::package-lock.json is out of date. Run npm install and commit it."; exit 1; }
+
       - name: Lint
         run: npm run lint
 
