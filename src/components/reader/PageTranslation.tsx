@@ -71,6 +71,7 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
       setErrors((e) => ({ ...e, [page]: "" }));
       setLive((l) => ({ ...l, [page]: "" }));
       const s = settingsRef.current;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       try {
         texts.current ??= api.getData.text(paperId).catch(() => {
           texts.current = null;
@@ -79,7 +80,14 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
         const pageText = (await texts.current)[page - 1] ?? "";
         const parts = partsFor(pageSentences(pageText).length);
         const outputs: string[] = Array(parts).fill("");
-        const show = () => setLive((l) => ({ ...l, [page]: outputs.join("") }));
+        // Streamed text is shown at most 5 times a second: several pages stream at once, and redrawing the
+        // reader on every chunk kept it too busy to respond (menus and dialogs opened seconds late).
+        const show = () => {
+          timer ??= setTimeout(() => {
+            timer = null;
+            if (!ac.signal.aborted) setLive((l) => ({ ...l, [page]: outputs.join("") }));
+          }, 200);
+        };
         const results = await Promise.all(
           Array.from({ length: parts }, (_, part) =>
             slot(() => {
@@ -109,6 +117,7 @@ export function usePageTranslations(paperId: string, settings: ReaderSettings) {
         if (!ac.signal.aborted) setErrors((er) => ({ ...er, [page]: (e as Error).message }));
         return false;
       } finally {
+        if (timer) clearTimeout(timer);
         // A newer request for this page may have replaced this one; leave its state alone.
         if (aborts.current.get(page) === ac) {
           aborts.current.delete(page);

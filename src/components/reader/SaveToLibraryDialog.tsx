@@ -30,6 +30,8 @@ export function SaveToLibraryDialog({ paper, onClose, onSaved }: { paper: PaperM
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Loaded once: `onClose` is a new function on every render of the reader (which re-renders constantly
+  // while a translation streams), so it must not restart this.
   useEffect(() => {
     void Promise.all([api.folders(), api.listPapers()])
       .then(([fs, ps]) => {
@@ -39,6 +41,9 @@ export function SaveToLibraryDialog({ paper, onClose, onSaved }: { paper: PaperM
         setCounts(c);
       })
       .catch((e: Error) => setError(e.message));
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

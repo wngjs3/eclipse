@@ -139,13 +139,77 @@ export const api = {
 };
 
 /** Streams an AI answer; calls onText with the accumulated text. Resolves with the full text. */
+// Chrome opens at most 6 connections to one host, and AI answers stream for minutes: page translation
+// alone can run 8 at once, which left the library, folders and saving waiting in line. AI requests go to
+// the same server under its other local name (127.0.0.1 ↔ localhost), a separate set of connections.
+let aiOrigin: string | null | undefined;
+function aiBase(): string {
+  if (aiOrigin === undefined) {
+    const { protocol, hostname, port } = window.location;
+    const alt = hostname === "127.0.0.1" ? "localhost" : hostname === "localhost" ? "127.0.0.1" : null;
+    aiOrigin = protocol === "http:" && alt ? `${protocol}//${alt}${port ? `:${port}` : ""}` : null;
+  }
+  return aiOrigin ?? "";
+}
+
+// Long background jobs (page translation, summaries, keywords, auto highlights) share 5 of those 6
+// connections, so an explanation or a chat answer can always start right away.
+const BACKGROUND: ReadonlySet<AiRequest["task"]> = new Set(["translate-page", "summary", "keywords", "tldr", "auto-highlight", "ref-summary"]);
+const BACKGROUND_SLOTS = 5;
+let backgroundRunning = 0;
+const backgroundQueue: (() => void)[] = [];
+
+async function backgroundSlot(signal?: AbortSignal): Promise<() => void> {
+  if (backgroundRunning >= BACKGROUND_SLOTS) {
+    await new Promise<void>((resolve, reject) => {
+      const go = () => {
+        signal?.removeEventListener("abort", stop);
+        resolve();
+      };
+      const stop = () => {
+        const i = backgroundQueue.indexOf(go);
+        if (i >= 0) backgroundQueue.splice(i, 1);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      if (signal?.aborted) return stop();
+      signal?.addEventListener("abort", stop, { once: true });
+      backgroundQueue.push(go);
+    });
+  }
+  backgroundRunning++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    backgroundRunning--;
+    backgroundQueue.shift()?.();
+  };
+}
+
+async function postAi(req: AiRequest, signal?: AbortSignal): Promise<Response> {
+  const init: RequestInit = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(req), signal };
+  const base = aiBase();
+  if (base) {
+    try {
+      return await fetch(`${base}/api/ai`, init);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      aiOrigin = null; // the other name doesn't reach the server here: use this page's own
+    }
+  }
+  return fetch("/api/ai", init);
+}
+
 export async function streamAi(req: AiRequest, onText: (full: string) => void, signal?: AbortSignal): Promise<string> {
-  const res = await fetch("/api/ai", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(req),
-    signal,
-  });
+  const release = BACKGROUND.has(req.task) ? await backgroundSlot(signal) : () => undefined;
+  try {
+    return await readAi(await postAi(req, signal), onText);
+  } finally {
+    release();
+  }
+}
+
+async function readAi(res: Response, onText: (full: string) => void): Promise<string> {
   if (!res.ok || !res.body) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new Error(body?.error ?? `HTTP ${res.status}`);

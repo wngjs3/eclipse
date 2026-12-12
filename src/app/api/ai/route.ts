@@ -12,8 +12,42 @@ export const dynamic = "force-dynamic";
 
 const TASKS = new Set(["explain", "translate", "translate-page", "summary", "chat", "figure", "keywords", "tldr", "ref-summary", "auto-highlight"]);
 
-/** Streams the CLI's answer as plain text. Errors after the stream starts are appended as "\n\n[오류] ...". */
+// The reader streams AI answers from the same server under its other local name (127.0.0.1 ↔ localhost),
+// so Chrome's limit of 6 connections per host doesn't hold up ordinary requests. That is cross-origin,
+// so local pages are allowed here (assertLocal still rejects anything else).
+const LOCAL_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
+function withCors(request: NextRequest, res: Response): Response {
+  const origin = request.headers.get("origin");
+  if (origin && LOCAL_ORIGIN.test(origin)) {
+    res.headers.set("access-control-allow-origin", origin);
+    res.headers.append("vary", "Origin");
+  }
+  return res;
+}
+
+export function OPTIONS(request: NextRequest) {
+  const denied = assertLocal(request);
+  if (denied) return denied;
+  return withCors(
+    request,
+    new Response(null, {
+      status: 204,
+      headers: {
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers": "content-type",
+        "access-control-allow-private-network": "true",
+        "access-control-max-age": "600",
+      },
+    }),
+  );
+}
+
 export async function POST(request: NextRequest) {
+  return withCors(request, await answer(request));
+}
+
+/** Streams the CLI's answer as plain text. Errors after the stream starts are appended as "\n\n[오류] ...". */
+async function answer(request: NextRequest): Promise<Response> {
   const denied = assertLocal(request);
   if (denied) return denied;
 
