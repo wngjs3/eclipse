@@ -10,8 +10,8 @@
 //
 // Install the command once, in the eclipse folder:  npm link
 
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,8 +29,49 @@ const nextBin = path.join(ROOT, "node_modules", "next", "dist", "bin", "next");
 const say = (m) => console.log(`\x1b[35m◐ Eclipse\x1b[0m ${m}`);
 
 // Node version (Tailwind needs 22.12+).
-const [maj, min] = process.versions.node.split(".").map(Number);
-if (!(maj > 22 || (maj === 22 && min >= 12))) {
+const recent = (v) => {
+  const [maj, min] = v.split(".").map(Number);
+  return maj > 22 || (maj === 22 && min >= 12);
+};
+if (!recent(process.versions.node)) {
+  // The first `node` on PATH can be an old one while a newer one is installed too (Homebrew, nvm, the
+  // nodejs.org installer): run with the newest of them instead.
+  const exe = process.platform === "win32" ? "node.exe" : "node";
+  const home = os.homedir();
+  const nvm = path.join(home, ".nvm", "versions", "node");
+  const dirs = [
+    ...(process.env.PATH ?? "").split(path.delimiter),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    path.join(home, ".volta", "bin"),
+    ...(existsSync(nvm) ? readdirSync(nvm).map((v) => path.join(nvm, v, "bin")) : []),
+  ];
+  let best = null;
+  if (!process.env.ECLIPSE_NODE_SWITCHED) {
+    for (const dir of new Set(dirs.filter(Boolean))) {
+      const file = path.join(dir, exe);
+      if (!existsSync(file)) continue;
+      let v = "";
+      try {
+        v = execFileSync(file, ["-p", "process.versions.node"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      } catch {
+        continue;
+      }
+      const newer = (a, b) => a.split(".").map(Number).reduce((r, n, i) => r || n - (b.split(".").map(Number)[i] ?? 0), 0) > 0;
+      if (recent(v) && (!best || newer(v, best.v))) best = { file, v };
+    }
+  }
+  if (best) {
+    console.log(`\x1b[35m◐ Eclipse\x1b[0m PATH의 node가 v${process.versions.node}라서 ${best.file} (v${best.v})로 실행해요.`);
+    // npm and the server started from here use that Node too.
+    const env = {
+      ...process.env,
+      ECLIPSE_NODE_SWITCHED: "1",
+      PATH: [path.dirname(best.file), process.env.PATH].filter(Boolean).join(path.delimiter),
+    };
+    const r = spawnSync(best.file, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { stdio: "inherit", env });
+    process.exit(r.status ?? 1);
+  }
   console.error(`✖ Eclipse에는 Node.js 22.12 이상이 필요해요. 지금 버전: v${process.versions.node}  (https://nodejs.org 에서 LTS 설치)`);
   process.exit(1);
 }
