@@ -140,6 +140,10 @@ export function ConnectPanel({ onClose, conn }: { onClose: () => void; conn: Ret
                           desc={m.description}
                         />
                       ))}
+                      <p className="pt-1 text-xs text-gray-400">
+                        설치된 {NAMES[p].title}가 알려주는 목록이에요. 새 모델이 안 보이면 터미널에서{" "}
+                        <code>{p === "claude" ? "claude update" : `${NAMES[p].install}@latest`}</code>를 실행해 주세요.
+                      </p>
                     </div>
                   )}
                   {efforts.length > 0 && (

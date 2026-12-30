@@ -1,5 +1,6 @@
 import "server-only";
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
+import os from "node:os";
 import { promisify } from "node:util";
 import type { ConnectState, Effort, LoginSession, ModelOption, Provider, ProviderStatus } from "./types";
 import { EFFORTS } from "./types";
@@ -11,16 +12,14 @@ const BIN: Record<Provider, string> = {
   codex: process.env.CODEX_BIN ?? "codex",
 };
 
-/**
- * Latest Claude models, newest first. Claude Code accepts these IDs with `--model`.
- * Fable can be missing on some plans; the runner falls back to Opus 5.5 automatically.
- */
-export const CLAUDE_MODELS: ModelOption[] = [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", description: "최신 Opus · 추천 기본값", efforts: EFFORTS, defaultEffort: null },
-  { id: "claude-fable-5-2", label: "Claude Fable 5.2", description: "가장 강력한 모델 · 플랜에 없으면 Opus 5.5로 자동 대체", efforts: EFFORTS, defaultEffort: null },
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", description: "빠르고 균형 잡힌 모델", efforts: EFFORTS, defaultEffort: null },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", description: "가장 빠르고 가벼운 모델", efforts: EFFORTS, defaultEffort: null },
-];
+/** Shown only when Claude Code can't be asked (not installed, or too old to list its models). */
+const CLAUDE_FALLBACK: ModelOption[] = ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"].map((id) => ({
+  id,
+  label: claudeLabel(id) ?? id,
+  description: claudeDescription(id),
+  efforts: EFFORTS,
+  defaultEffort: null,
+}));
 
 // ---------- status ----------
 
@@ -77,6 +76,127 @@ export async function codexLoggedIn(): Promise<boolean> {
 
 // ---------- model catalog ----------
 
+const MODELS_TTL = 10 * 60_000;
+
+interface ClaudeCatalogModel {
+  value: string;
+  resolvedModel?: string;
+  displayName?: string;
+  /** Listed under "more models": an earlier version. */
+  overflow?: boolean;
+  supportedEffortLevels?: string[];
+}
+
+const isEffort = (x: string): x is Effort => (EFFORTS as string[]).includes(x);
+
+/** "claude-opus-5-6" → "Claude Opus 5.6" (null for an ID that isn't written that way). */
+function claudeLabel(id: string): string | null {
+  const m = /^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  return m ? `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : null;
+}
+
+function claudeFamily(id: string): string {
+  return /opus|fable|sonnet|haiku/.exec(id)?.[0] ?? id;
+}
+
+function claudeDescription(id: string): string {
+  switch (claudeFamily(id)) {
+    case "opus":
+      return "추천 기본값";
+    case "fable":
+      return "가장 강력한 모델 · 플랜에 없으면 최신 Opus로 자동 대체";
+    case "sonnet":
+      return "빠르고 균형 잡힌 모델";
+    case "haiku":
+      return "가장 빠르고 가벼운 모델";
+    default:
+      return "";
+  }
+}
+
+/** Claude Code's own model list, from the handshake it answers before any prompt is sent (no usage). */
+function askClaudeModels(): Promise<ClaudeCatalogModel[]> {
+  return new Promise((resolve, reject) => {
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
+    args.push("--no-session-persistence", "--strict-mcp-config", "--tools", "");
+    const child = spawn(/*turbopackIgnore: true*/ BIN.claude, args, { cwd: os.tmpdir(), env: process.env, stdio: ["pipe", "pipe", "ignore"] });
+    const timer = setTimeout(() => done(new Error("timeout")), 20_000);
+    const done = (r: ClaudeCatalogModel[] | Error) => {
+      clearTimeout(timer);
+      child.kill("SIGTERM");
+      if (r instanceof Error) reject(r);
+      else resolve(r);
+    };
+    child.on("error", done);
+    child.on("close", () => done(new Error("closed")));
+    child.stdin.on("error", () => undefined);
+    child.stdout.setEncoding("utf8");
+    let buf = "";
+    child.stdout.on("data", (d: string) => {
+      buf += d;
+      const lines = buf.split("\n");
+      buf = lines.pop() ?? "";
+      for (const line of lines) {
+        try {
+          const ev = JSON.parse(line) as { type?: string; response?: { response?: { models?: ClaudeCatalogModel[] } } };
+          if (ev.type === "control_response") done(ev.response?.response?.models ?? []);
+        } catch {
+          /* not a JSON line */
+        }
+      }
+    });
+    child.stdin.write(`${JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } })}\n`);
+  });
+}
+
+/** The current model of each family (Opus first: it is the automatic choice), then each family's previous version. */
+function claudeOptions(list: ClaudeCatalogModel[]): ModelOption[] {
+  const current: ModelOption[] = [];
+  const previous: ModelOption[] = [];
+  // "default" repeats one of the others, but some versions list that model only there: look at it last.
+  const sorted = [...list].sort((a, b) => Number(a.value === "default") - Number(b.value === "default"));
+  for (const m of sorted) {
+    // "[1m]" marks the long-context variant of the same model.
+    const id = (m.resolvedModel ?? (m.value === "default" ? "" : m.value)).replace(/\[.*\]$/, "");
+    if (!id || [...current, ...previous].some((x) => x.id === id)) continue;
+    const into = m.overflow ? previous : current;
+    if (into.some((x) => claudeFamily(x.id) === claudeFamily(id))) continue;
+    into.push({
+      id,
+      label: claudeLabel(id) ?? m.displayName?.replace(/ \(.*\)$/, "") ?? id,
+      description: m.overflow ? "이전 버전" : claudeDescription(id),
+      efforts: (m.supportedEffortLevels ?? []).filter(isEffort),
+      defaultEffort: null,
+    });
+  }
+  current.sort((a, b) => Number(claudeFamily(b.id) === "opus") - Number(claudeFamily(a.id) === "opus"));
+  return [...current, ...previous];
+}
+
+let claudeModelsCache: { at: number; value: ModelOption[] } | null = null;
+let claudeModelsAsk: Promise<ModelOption[]> | null = null;
+
+/** Claude models the installed Claude Code offers, so new ones show up without an Eclipse update. */
+export async function claudeModels(fresh = false): Promise<ModelOption[]> {
+  const hit = claudeModelsCache;
+  if (hit && !fresh && Date.now() - hit.at < MODELS_TTL) return hit.value;
+  claudeModelsAsk ??= askClaudeModels()
+    .then(claudeOptions)
+    .catch(() => [] as ModelOption[])
+    .then((value) => {
+      // No answer: keep the last list, and ask again in a minute.
+      const ok = value.length > 0;
+      const next = ok ? value : (claudeModelsCache?.value ?? CLAUDE_FALLBACK);
+      claudeModelsCache = { at: ok ? Date.now() : Date.now() - MODELS_TTL + 60_000, value: next };
+      return next;
+    })
+    .finally(() => {
+      claudeModelsAsk = null;
+    });
+  // An expired list is still good enough to answer with while the new one is on its way.
+  return hit && !fresh ? hit.value : claudeModelsAsk;
+}
+
 let codexModelsCache: { at: number; value: ModelOption[] } | null = null;
 
 interface CodexCatalogModel {
@@ -91,11 +211,10 @@ interface CodexCatalogModel {
 
 /** Codex's own model list (`codex debug models`), newest/recommended first. */
 export async function codexModels(): Promise<ModelOption[]> {
-  if (codexModelsCache && Date.now() - codexModelsCache.at < 10 * 60_000) return codexModelsCache.value;
+  if (codexModelsCache && Date.now() - codexModelsCache.at < MODELS_TTL) return codexModelsCache.value;
   try {
     const { stdout } = await execFileAsync(BIN.codex, ["debug", "models"], { timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
     const models = (JSON.parse(stdout) as { models: CodexCatalogModel[] }).models;
-    const isEffort = (x: string): x is Effort => (EFFORTS as string[]).includes(x);
     const value = models
       .filter((m) => m.visibility === "list")
       .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999))
@@ -183,6 +302,7 @@ export function startLogin(p: Provider, mode: "browser" | "device" = "browser"):
     s.waitingForCode = false;
     s.child = null;
     cache.delete(p);
+    if (p === "claude") claudeModelsCache = null; // the account decides which models there are
   });
   // Give up after 15 minutes.
   setTimeout(() => s.child?.kill("SIGTERM"), 15 * 60_000).unref();
@@ -211,8 +331,13 @@ export async function logout(p: Provider): Promise<void> {
 }
 
 export async function connectState(fresh = false): Promise<ConnectState> {
-  const [claude, codex, codexList] = await Promise.all([providerStatus("claude", fresh), providerStatus("codex", fresh), codexModels()]);
+  const [claude, codex, claudeList, codexList] = await Promise.all([
+    providerStatus("claude", fresh),
+    providerStatus("codex", fresh),
+    claudeModels(fresh && !sessions.get("claude")?.running), // polled every 1.5s during a sign-in
+    codexModels(),
+  ]);
   const out: ConnectState["sessions"] = {};
   for (const [p, s] of sessions) out[p] = publicSession(s);
-  return { claude, codex, models: { claude: CLAUDE_MODELS, codex: codexList }, sessions: out };
+  return { claude, codex, models: { claude: claudeList, codex: codexList }, sessions: out };
 }

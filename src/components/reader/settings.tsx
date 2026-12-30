@@ -10,7 +10,7 @@ export type TranslateLayout = "dual" | "only" | "side";
 
 export interface ReaderSettings {
   provider: Provider;
-  claudeModel: string; // "" = newest (server picks Opus 5.5)
+  claudeModel: string; // "" = newest (server picks the latest Opus)
   codexModel: string; // "" = newest in Codex's own catalog
   claudeEffort: Effort | "";
   codexEffort: Effort | "";

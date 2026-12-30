@@ -64,7 +64,7 @@ async function* runClaude(opts: RunOptions, work: string, imagePath?: string): A
   if (opts.model) args.push("--model", opts.model);
   if (opts.effort) args.push("--effort", opts.effort);
   // Fable may not be on every plan: fall back to the latest Opus instead of failing.
-  if (opts.model && /fable|mythos/.test(opts.model)) args.push("--fallback-model", "claude-opus-5-5");
+  if (opts.model && /fable|mythos/.test(opts.model)) args.push("--fallback-model", "opus");
   const prompt = imagePath
     ? `${opts.prompt}\n\nThe figure/equation image is at: ${imagePath}\nRead that image file first, then answer.`
     : opts.prompt;

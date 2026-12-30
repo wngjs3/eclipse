@@ -90,7 +90,7 @@ Eclipse 확장은 Chrome에서 보고 있는 논문 PDF를 로컬 Eclipse로 바
 - **연동 해제**: 이 컴퓨터의 해당 CLI 로그인을 해제합니다.
 - **상태 표시**: 초록 점 = 연동됨, 노란 점 = 연동 필요, 빨간 점 = 미설치(설치 명령을 복사할 수 있어요).
 - **모델**: 기본값은 **자동·최신**이에요.
-  - Claude: Opus 5.5 · Fable 5.2 · Sonnet 5.5 · Haiku 5.5 중 선택. Fable이 플랜에 없으면 Opus 5.5로 자동 대체돼요.
+  - Claude: 설치된 Claude Code가 알려주는 모델 목록(최신 Opus · Fable · Sonnet · Haiku와 바로 이전 버전)을 보여주고, 최신 Opus가 자동 선택돼요. 새 모델이 안 보이면 `claude update`를 실행하세요. Fable이 플랜에 없으면 최신 Opus로 자동 대체돼요.
   - Codex: 설치된 Codex의 최신 모델 목록(`codex debug models`)을 그대로 보여주고, 맨 위(최신)가 자동 선택돼요.
 - **추론 강도**: 낮음 · 보통 · 높음 · 매우 높음 · 최대. 높을수록 답이 깊어지지만 느려집니다.
 - **답변 언어**: 한국어 · English · 日本語 · 简体中文
