@@ -29,10 +29,10 @@ export async function POST(request: NextRequest) {
 
   switch (body.action) {
     case "login":
-      startLogin(p, "browser");
+      await startLogin(p, "browser");
       break;
     case "login-device":
-      startLogin(p, "device");
+      await startLogin(p, "device");
       break;
     case "code":
       if (!body.code?.trim() || body.code.length > 4000) return Response.json({ error: "code required" }, { status: 400 });

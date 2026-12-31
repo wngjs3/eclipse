@@ -2,15 +2,11 @@ import "server-only";
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
 import os from "node:os";
 import { promisify } from "node:util";
+import { findCli } from "./find-cli";
 import type { ConnectState, Effort, LoginSession, ModelOption, Provider, ProviderStatus } from "./types";
 import { EFFORTS } from "./types";
 
 const execFileAsync = promisify(execFile);
-
-const BIN: Record<Provider, string> = {
-  claude: process.env.CLAUDE_BIN ?? "claude",
-  codex: process.env.CODEX_BIN ?? "codex",
-};
 
 /** Shown only when Claude Code can't be asked (not installed, or too old to list its models). */
 const CLAUDE_FALLBACK: ModelOption[] = ["claude-opus-5-6", "claude-fable-5-2", "claude-sonnet-5-6", "claude-haiku-5-5"].map((id) => ({
@@ -26,18 +22,15 @@ const CLAUDE_FALLBACK: ModelOption[] = ["claude-opus-5-6", "claude-fable-5-2", "
 const STATUS_TTL = 30_000;
 const cache = new Map<Provider, { at: number; value: ProviderStatus }>();
 
-async function version(p: Provider): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync(BIN[p], ["--version"], { timeout: 15000 });
-    return stdout.trim().split("\n")[0] || "";
-  } catch {
-    return null;
-  }
+/** Runs `claude` / `codex` with these arguments. */
+async function runBin(p: Provider, args: string[], timeout = 15000) {
+  const cli = await findCli(p);
+  return execFileAsync(cli.file, args, { env: cli.env, timeout, maxBuffer: 64 * 1024 * 1024 });
 }
 
 async function claudeAuth(): Promise<{ loggedIn: boolean; detail: string | null }> {
   try {
-    const { stdout } = await execFileAsync(BIN.claude, ["auth", "status", "--json"], { timeout: 15000 });
+    const { stdout } = await runBin("claude", ["auth", "status", "--json"]);
     const j = JSON.parse(stdout) as { loggedIn?: boolean; authMethod?: string; apiProvider?: string; email?: string };
     const detail = j.email ?? (j.authMethod?.includes("api") ? "API 키" : j.loggedIn ? "Claude 계정" : null);
     return { loggedIn: !!j.loggedIn, detail };
@@ -50,7 +43,7 @@ async function claudeAuth(): Promise<{ loggedIn: boolean; detail: string | null 
 
 async function codexAuth(): Promise<{ loggedIn: boolean; detail: string | null }> {
   try {
-    const { stdout, stderr } = await execFileAsync(BIN.codex, ["login", "status"], { timeout: 15000 });
+    const { stdout, stderr } = await runBin("codex", ["login", "status"]);
     const text = `${stdout}\n${stderr}`.trim();
     if (/not logged in/i.test(text)) return { loggedIn: false, detail: null };
     return { loggedIn: true, detail: /chatgpt/i.test(text) ? "ChatGPT 계정" : /api key/i.test(text) ? "API 키" : text.split("\n")[0] };
@@ -62,8 +55,8 @@ async function codexAuth(): Promise<{ loggedIn: boolean; detail: string | null }
 export async function providerStatus(p: Provider, fresh = false): Promise<ProviderStatus> {
   const hit = cache.get(p);
   if (!fresh && hit && Date.now() - hit.at < STATUS_TTL) return hit.value;
-  const v = await version(p);
-  let value: ProviderStatus = { installed: v !== null, version: v || null, loggedIn: false, detail: null };
+  const { version: v, problem } = await findCli(p, fresh);
+  let value: ProviderStatus = { installed: v !== null, version: v || null, problem, loggedIn: false, detail: null };
   if (v !== null) value = { ...value, ...(p === "claude" ? await claudeAuth() : await codexAuth()) };
   cache.set(p, { at: Date.now(), value });
   return value;
@@ -115,11 +108,12 @@ function claudeDescription(id: string): string {
 }
 
 /** Claude Code's own model list, from the handshake it answers before any prompt is sent (no usage). */
-function askClaudeModels(): Promise<ClaudeCatalogModel[]> {
+async function askClaudeModels(): Promise<ClaudeCatalogModel[]> {
+  const cli = await findCli("claude");
   return new Promise((resolve, reject) => {
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
     args.push("--no-session-persistence", "--strict-mcp-config", "--tools", "");
-    const child = spawn(/*turbopackIgnore: true*/ BIN.claude, args, { cwd: os.tmpdir(), env: process.env, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(/*turbopackIgnore: true*/ cli.file, args, { cwd: os.tmpdir(), env: cli.env, stdio: ["pipe", "pipe", "ignore"] });
     const timer = setTimeout(() => done(new Error("timeout")), 20_000);
     const done = (r: ClaudeCatalogModel[] | Error) => {
       clearTimeout(timer);
@@ -213,7 +207,7 @@ interface CodexCatalogModel {
 export async function codexModels(): Promise<ModelOption[]> {
   if (codexModelsCache && Date.now() - codexModelsCache.at < MODELS_TTL) return codexModelsCache.value;
   try {
-    const { stdout } = await execFileAsync(BIN.codex, ["debug", "models"], { timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
+    const { stdout } = await runBin("codex", ["debug", "models"], 30000);
     const models = (JSON.parse(stdout) as { models: CodexCatalogModel[] }).models;
     const value = models
       .filter((m) => m.visibility === "list")
@@ -255,12 +249,13 @@ function publicSession(s: Session): LoginSession {
  * Starts the CLI's own sign-in flow (it opens the browser on this computer).
  * The UI shows the sign-in URL and, if the CLI asks for one, a box to paste the code.
  */
-export function startLogin(p: Provider, mode: "browser" | "device" = "browser"): LoginSession {
+export async function startLogin(p: Provider, mode: "browser" | "device" = "browser"): Promise<LoginSession> {
+  const cli = await findCli(p);
   const existing = sessions.get(p);
   if (existing?.running) return publicSession(existing);
 
   const args = p === "claude" ? ["auth", "login"] : mode === "device" ? ["login", "--device-auth"] : ["login"];
-  const child = spawn(/*turbopackIgnore: true*/ BIN[p], args, { env: process.env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(/*turbopackIgnore: true*/ cli.file, args, { env: cli.env, stdio: ["pipe", "pipe", "pipe"] });
   const s: Session = {
     provider: p,
     running: true,
@@ -326,7 +321,7 @@ export function cancelLogin(p: Provider) {
 export async function logout(p: Provider): Promise<void> {
   cancelLogin(p);
   const args = p === "claude" ? ["auth", "logout"] : ["logout"];
-  await execFileAsync(BIN[p], args, { timeout: 30000 }).catch(() => undefined);
+  await runBin(p, args, 30000).catch(() => undefined);
   cache.delete(p);
 }
 

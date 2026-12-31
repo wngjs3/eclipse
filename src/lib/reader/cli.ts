@@ -4,13 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { codexLoggedIn } from "./connect";
+import { findCli } from "./find-cli";
 import type { Effort, Provider } from "./types";
-
-/** Binary names can be overridden, e.g. CLAUDE_BIN=/usr/local/bin/claude. */
-export const BIN: Record<Provider, string> = {
-  claude: process.env.CLAUDE_BIN ?? "claude",
-  codex: process.env.CODEX_BIN ?? "codex",
-};
 
 const TIMEOUT_MS = Number(process.env.ECLIPSE_CLI_TIMEOUT_MS ?? 10 * 60 * 1000);
 
@@ -71,7 +66,7 @@ async function* runClaude(opts: RunOptions, work: string, imagePath?: string): A
 
   let streamed = false;
   let finalText = "";
-  for await (const line of spawnLines(BIN.claude, args, prompt, work, opts.signal)) {
+  for await (const line of spawnLines("claude", args, prompt, work, opts.signal)) {
     let ev: ClaudeEvent;
     try {
       ev = JSON.parse(line) as ClaudeEvent;
@@ -125,14 +120,16 @@ async function* runCodex(opts: RunOptions, work: string, imagePath?: string): As
   args.push("-");
   const prompt = `${opts.system}\n\n---\n\n${opts.prompt}\n\nAnswer directly. Do not run commands or edit files.`;
   // Drain progress output; the answer is written to outFile at the end.
-  for await (const line of spawnLines(BIN.codex, args, prompt, work, opts.signal)) void line;
+  for await (const line of spawnLines("codex", args, prompt, work, opts.signal)) void line;
   const answer = (await readFile(outFile, "utf8").catch(() => "")).trim();
   if (!answer) throw new Error("Codex CLI finished without an answer");
   yield answer;
 }
 
-async function* spawnLines(bin: string, args: string[], stdin: string, cwd: string, signal: AbortSignal) {
-  const child = spawn(bin, args, { cwd, env: process.env, stdio: ["pipe", "pipe", "pipe"] });
+async function* spawnLines(provider: Provider, args: string[], stdin: string, cwd: string, signal: AbortSignal) {
+  const { file: bin, env } = await findCli(provider);
+  if (signal.aborted) return;
+  const child = spawn(/*turbopackIgnore: true*/ bin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   const kill = () => child.kill("SIGTERM");
   signal.addEventListener("abort", kill, { once: true });
   const timer = setTimeout(kill, TIMEOUT_MS);
@@ -168,7 +165,7 @@ async function* spawnLines(bin: string, args: string[], stdin: string, cwd: stri
     }
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-      throw new Error(`'${bin}' was not found. Install it and sign in, or set ${bin === BIN.claude ? "CLAUDE_BIN" : "CODEX_BIN"}.`);
+      throw new Error(`${provider === "claude" ? "Claude Code" : "Codex"}를 찾지 못했어요. AI 연동 메뉴에서 상태를 확인해 주세요.`);
     }
     throw e;
   } finally {

@@ -149,6 +149,14 @@
 }
 
 /* ---------- Dark mode (Settings → 화면 설정). PDF pages keep their original colours. ---------- */
+/* Controls and scrollbars follow Eclipse's theme, not the computer's (pdf.js sets `light dark` on the page). */
+[data-theme="light"],
+html:has(> body[data-theme="light"]) {
+  color-scheme: light;
+}
+html:has(> body[data-theme="dark"]) {
+  color-scheme: dark;
+}
 [data-theme="dark"] {
   color: #e6e6eb;
   color-scheme: dark;

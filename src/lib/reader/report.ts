@@ -47,7 +47,7 @@ export async function diagnostics(): Promise<ReportDiagnostics> {
       ["Codex", codex],
     ] as const
   )
-    .map(([name, s]) => (s?.installed ? `${name} ${(s.version ?? "").replace(/\s*\(.*\)$/, "")}${s.loggedIn ? "" : " (로그인 안 됨)"}`.trim() : `${name} 없음`))
+    .map(([name, s]) => (s?.installed ? `${name} ${(s.version ?? "").replace(/\s*\(.*\)$/, "")}${s.loggedIn ? "" : " (로그인 안 됨)"}`.trim() : `${name} ${s?.problem ? "실행 안 됨" : "없음"}`))
     .join(" · ");
   return {
     version: v?.local?.slice(0, 7) ?? null,

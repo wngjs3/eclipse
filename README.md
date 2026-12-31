@@ -184,7 +184,7 @@ Eclipse 확장은 Chrome에서 보고 있는 논문 PDF를 로컬 Eclipse로 바
 | 이름 | 기본값 | 설명 |
 | --- | --- | --- |
 | `ECLIPSE_LIBRARY_DIR` | `./.eclipse` | 저장 폴더 |
-| `CLAUDE_BIN` / `CODEX_BIN` | `claude` / `codex` | CLI 경로 |
+| `CLAUDE_BIN` / `CODEX_BIN` | 자동으로 찾음 | CLI 경로 (PATH와 npm·Homebrew·nvm·bun 폴더, 터미널 설정, Codex 앱에서 찾아요) |
 | `ECLIPSE_CLI_TIMEOUT_MS` | `600000` | CLI 한 번 실행 제한 시간 |
 | `ECLIPSE_ALLOW_REMOTE` | (없음) | `1` 이면 localhost 외 요청도 허용 |
 | `S2_API_KEY` | (없음) | (선택) Semantic Scholar 무료 API 키. 인용 논문 조회가 자주 제한(429)될 때 |

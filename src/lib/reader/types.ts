@@ -105,6 +105,8 @@ export interface ModelOption {
 export interface ProviderStatus {
   installed: boolean;
   version: string | null;
+  /** The command is there but doesn't run: what it said. */
+  problem: string | null;
   loggedIn: boolean;
   detail: string | null; // e.g. "ChatGPT 계정", "Claude 구독"
 }

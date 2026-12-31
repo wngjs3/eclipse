@@ -226,6 +226,7 @@ function ProviderCard({
   const st = state?.[p];
   const session = state?.sessions[p];
   const tone = statusTone(state, p);
+  const install = `${NAMES[p].install}${st?.problem ? "@latest" : ""}`;
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     await fn();
@@ -248,7 +249,7 @@ function ProviderCard({
             tone === "unknown" && "bg-gray-100 text-gray-500",
           )}
         >
-          {tone === "ok" ? "연동됨" : tone === "login" ? "연동 필요" : tone === "missing" ? "미설치" : "확인 중"}
+          {tone === "ok" ? "연동됨" : tone === "login" ? "연동 필요" : tone === "missing" ? (st?.problem ? "실행 안 됨" : "미설치") : "확인 중"}
         </span>
       </div>
 
@@ -257,14 +258,21 @@ function ProviderCard({
           <Loader2 className="size-4 animate-spin text-gray-400" />
         ) : !st?.installed ? (
           <div className="space-y-2">
-            <p>이 컴퓨터에 {NAMES[p].title}가 없어요. 터미널에서 설치한 뒤 상태 새로고침을 눌러 주세요.</p>
+            {st?.problem ? (
+              <>
+                <p>{NAMES[p].title}가 설치되어 있는데 실행이 안 돼요. 다시 설치한 뒤 상태 새로고침을 눌러 주세요.</p>
+                <p className="rounded-lg bg-red-50 px-2.5 py-1.5 font-mono text-[11px] break-all text-red-700">{st.problem}</p>
+              </>
+            ) : (
+              <p>이 컴퓨터에서 {NAMES[p].title}를 찾지 못했어요. 터미널에서 설치한 뒤 상태 새로고침을 눌러 주세요.</p>
+            )}
             <div className="flex items-center gap-2 rounded-lg bg-gray-900 px-3 py-2 font-mono text-[11px] text-gray-100">
-              <span className="min-w-0 flex-1 truncate">{NAMES[p].install}</span>
+              <span className="min-w-0 flex-1 truncate">{install}</span>
               <button
                 type="button"
                 aria-label="설치 명령 복사"
                 onClick={() =>
-                  void navigator.clipboard.writeText(NAMES[p].install).then(() => {
+                  void navigator.clipboard.writeText(install).then(() => {
                     setCopied(true);
                     setTimeout(() => setCopied(false), 1200);
                   })
