@@ -2,6 +2,7 @@ import "server-only";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { buildId } from "./build-id";
 
 export interface VersionInfo {
   /** Commit this copy runs (null when it isn't a git checkout). */
@@ -66,6 +67,11 @@ async function lastUpdate(): Promise<VersionInfo["lastUpdate"]> {
   } catch {
     return null;
   }
+}
+
+/** Was the app rebuilt while this server kept running? Its pages then ask for files that are gone. */
+export async function isStale(): Promise<boolean> {
+  return (process.env.ECLIPSE_SERVING_BUILD ?? "") !== (await buildId());
 }
 
 let cache: { at: number; info: Omit<VersionInfo, "lastUpdate" | "canSelfUpdate"> } | null = null;

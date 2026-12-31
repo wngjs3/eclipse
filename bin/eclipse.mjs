@@ -11,7 +11,7 @@
 // Install the command once, in the eclipse folder:  npm link
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,6 +76,23 @@ if (!recent(process.versions.node)) {
   process.exit(1);
 }
 
+/**
+ * This Node by the path that survives an upgrade: Homebrew's real path has the version in it
+ * (…/Cellar/node/26.1.0/bin/node) and is gone after `brew upgrade`, while /opt/homebrew/bin/node stays.
+ */
+const NODE = (() => {
+  if (!process.execPath.includes("/Cellar/")) return process.execPath;
+  for (const dir of ["/opt/homebrew/bin", "/usr/local/bin", ...(process.env.PATH ?? "").split(path.delimiter)]) {
+    const file = path.join(dir, "node");
+    try {
+      if (dir && !file.includes("/Cellar/") && realpathSync(file) === realpathSync(process.execPath)) return file;
+    } catch {
+      /* not there */
+    }
+  }
+  return process.execPath;
+})();
+
 // npm is a .cmd script on Windows, which needs a shell.
 const run = (file, argv) => execFileSync(file, argv, { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" && file === npm });
 const git = (argv) => {
@@ -107,6 +124,35 @@ async function running() {
   }
 }
 
+/**
+ * The running server's state: { stale, canSelfUpdate }. An update replaces the built files under a running
+ * server, which then can't serve its pages any more ("stale"). Versions that don't say count as stale.
+ */
+async function serverState() {
+  try {
+    const r = await fetch(`${URL_}/api/version?local=1`, { signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return null;
+    const v = await r.json();
+    return { stale: v.stale !== false, canSelfUpdate: !!v.canSelfUpdate };
+  } catch {
+    return null;
+  }
+}
+
+/** Ask the running Eclipse to restart (the `eclipse` process behind it starts the current version). */
+async function restartRunning() {
+  say("켜져 있는 Eclipse를 새 버전으로 다시 시작하는 중…");
+  const asked = await fetch(`${URL_}/api/version`, { method: "POST", signal: AbortSignal.timeout(5000) }).catch(() => null);
+  if (!asked?.ok) return false;
+  for (const until = Date.now() + 180_000; Date.now() < until; ) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if ((await running()) && (await serverState())?.stale === false) return true;
+  }
+  return false;
+}
+
+const RESTART_BY_HAND = "켜져 있는 Eclipse를 다시 시작하지 못했어요. 그 터미널에서 Ctrl+C로 끄고 `eclipse`를 다시 실행해 주세요. (자동 실행을 쓰면: eclipse autostart on)";
+
 async function waitUntilUp(child) {
   for (let i = 0; i < 240; i++) {
     if (child.exitCode !== null) return false;
@@ -133,7 +179,7 @@ function installIfNeeded() {
     writeFileSync(stamp, want);
   }
   // pdf.js worker, decoders (scanned PDFs), fonts and character maps → public/pdfjs/
-  run(process.execPath, [path.join(ROOT, "scripts", "copy-pdf-worker.mjs")]);
+  run(NODE, [path.join(ROOT, "scripts", "copy-pdf-worker.mjs")]);
 }
 
 /** Production build, redone only when the code changed since the last build. */
@@ -142,7 +188,7 @@ function buildIfNeeded() {
   const version = git(["rev-parse", "HEAD"]) + (git(["status", "--porcelain", "--", "src", "public", "package.json"]) ? ":dirty" : "");
   if (existsSync(path.join(ROOT, ".next", "BUILD_ID")) && existsSync(stamp) && readFileSync(stamp, "utf8") === version && version) return;
   say("앱을 준비하는 중이에요 (업데이트 후 처음 한 번, 1분 정도)…");
-  run(process.execPath, [nextBin, "build"]);
+  run(NODE, [nextBin, "build"]);
   writeFileSync(stamp, version);
 }
 
@@ -165,7 +211,7 @@ function update() {
 const UPDATE_EXIT = 75; // the app asks for "update and restart" by exiting with this code
 
 function launch(dev) {
-  return spawn(process.execPath, [nextBin, dev ? "dev" : "start", "-H", "127.0.0.1", "-p", String(PORT)], {
+  return spawn(NODE, [nextBin, dev ? "dev" : "start", "-H", "127.0.0.1", "-p", String(PORT)], {
     cwd: ROOT,
     stdio: ["ignore", dev ? "inherit" : "ignore", "inherit"],
     // Lets the app offer a one-click update (it exits with UPDATE_EXIT and this process does the rest).
@@ -180,6 +226,11 @@ function launch(dev) {
 
 async function start(dev) {
   if (await running()) {
+    const state = await serverState();
+    if (state?.stale && state.canSelfUpdate && !(await restartRunning())) {
+      console.error(`✖ ${RESTART_BY_HAND}`);
+      process.exit(1);
+    }
     say(`이미 실행 중이에요 → ${URL_}`);
     openBrowser(URL_);
     return;
@@ -251,7 +302,7 @@ function serviceFiles() {
 async function autostart(mode) {
   const file = serviceFiles();
   // The service starts this script with the same Node, and the PATH of this terminal so it finds `claude` / `codex`.
-  const argv = [process.execPath, path.join(ROOT, "bin", "eclipse.mjs"), "--no-open", ...(PORT !== 3000 ? ["--port", String(PORT)] : [])];
+  const argv = [NODE, path.join(ROOT, "bin", "eclipse.mjs"), "--no-open", ...(PORT !== 3000 ? ["--port", String(PORT)] : [])];
   const PATH = process.env.PATH ?? "";
   const uid = process.getuid?.() ?? 0;
 
@@ -347,7 +398,11 @@ if (cmd === "autostart") {
     console.error(`✖ ${e.message}`);
     process.exit(1);
   }
-  say("업데이트 완료! `eclipse` 로 실행하세요. (이미 켜져 있었다면 Ctrl+C로 끄고 다시 실행)");
+  const state = (await running()) ? await serverState() : null;
+  if (!state) say("업데이트 완료! `eclipse` 로 실행하세요.");
+  else if (!state.stale) say(`업데이트 완료! 이미 최신 버전으로 실행 중이에요 → ${URL_}`);
+  else if (state.canSelfUpdate && (await restartRunning())) say(`업데이트 완료! 새 버전으로 다시 켰어요 → ${URL_}`);
+  else say(`업데이트 완료! ${RESTART_BY_HAND}`);
 } else if (cmd === "start" || cmd === "dev") {
   await start(cmd === "dev");
 } else {
